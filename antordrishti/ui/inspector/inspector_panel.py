@@ -21,13 +21,13 @@ class InspectorPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
-        self.setMinimumWidth(260)
-        self.setMaximumWidth(360)
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setMinimumWidth(300)
+        self.setMaximumWidth(550)
         self.setStyleSheet("""
             InspectorPanel {
                 background-color: #FFFFFF;
-                border-left: 1px solid #E2E8F0;
+                border-left: 1px solid #CBD5E1;
             }
         """)
 
@@ -37,28 +37,28 @@ class InspectorPanel(QWidget):
 
         # Title Header
         title = QLabel("  INSPECTOR")
-        title.setFixedHeight(34)
+        title.setFixedHeight(42)
         title.setStyleSheet("""
-            font-size: 11px;
-            font-weight: 800;
+            font-size: 12px;
+            font-weight: 700;
             color: #475569;
             letter-spacing: 1px;
-            padding-left: 12px;
+            padding-left: 14px;
             background-color: #F8FAFC;
             border-bottom: 1px solid #E2E8F0;
         """)
-        title.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        title.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         layout.addWidget(title)
 
         # Scroll area with explicit white background
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
-        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
+        container.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
         container.setStyleSheet("background-color: #FFFFFF;")
         self._container_layout = QVBoxLayout(container)
         self._container_layout.setContentsMargins(0, 0, 0, 0)

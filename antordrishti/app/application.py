@@ -20,11 +20,11 @@ class AntordrishtiApp(QApplication):
         # High-DPI must be set before QApplication init
         if hasattr(Qt.ApplicationAttribute, "AA_EnableHighDpiScaling"):
             QCoreApplication.setAttribute(
-                Qt.ApplicationAttribute.AA_EnableHighDpiScaling, True
+                Qt.AA_EnableHighDpiScaling, True
             )
         if hasattr(Qt.ApplicationAttribute, "AA_UseHighDpiPixmaps"):
             QCoreApplication.setAttribute(
-                Qt.ApplicationAttribute.AA_UseHighDpiPixmaps, True
+                Qt.AA_UseHighDpiPixmaps, True
             )
 
         super().__init__(argv)
@@ -39,7 +39,7 @@ class AntordrishtiApp(QApplication):
     def _setup_font(self):
         """Configure the application font."""
         font = QFont(Fonts.FAMILY, Fonts.SIZE_BODY)
-        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        font.setStyleStrategy(QFont.PreferAntialias)
         self.setFont(font)
 
     def _setup_stylesheet(self):

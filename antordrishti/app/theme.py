@@ -9,39 +9,39 @@ class Colors:
     """Application color palette — professional light forensic theme."""
 
     # Backgrounds
-    BACKGROUND = "#F8FAFC"
-    CANVAS = "#F8FAFC"
+    BACKGROUND = "#F5F7FA"
+    CANVAS = "#FFFFFF"
     PANEL = "#FFFFFF"
-    PANEL_ALT = "#F1F5F9"
-    HOVER = "#F1F5F9"
-    SELECTED = "#FAF4E6"
-    PRESSED = "#F5EACB"
+    PANEL_ALT = "#F5F7FA"
+    HOVER = "#F5F7FA"
+    SELECTED = "#F4F0E7"
+    PRESSED = "#F8F3E9"
 
     # Borders & Separators (Subtle & clean, eliminating harsh 2px black boxes)
-    BORDER = "#E2E8F0"
-    BORDER_LIGHT = "#F1F5F9"
+    BORDER = "#D5DCE5"
+    BORDER_LIGHT = "#E5E9EF"
     BORDER_DARK = "#CBD5E1"
-    BORDER_FOCUS = "#B08D3A"
-    SEPARATOR = "#E2E8F0"
+    BORDER_FOCUS = "#A77B35"
+    SEPARATOR = "#E5E9EF"
 
     # Text (Dark Charcoal hierarchy)
-    TEXT_PRIMARY = "#0F172A"
-    TEXT_SECONDARY = "#475569"
+    TEXT_PRIMARY = "#202B3C"
+    TEXT_SECONDARY = "#64748B"
     TEXT_TERTIARY = "#94A3B8"
     TEXT_DISABLED = "#CBD5E1"
     TEXT_INVERSE = "#FFFFFF"
 
-    # Restrained Forensic Gold Accent System
-    ACCENT = "#B08D3A"
-    ACCENT_GOLD = "#B08D3A"
-    ACCENT_HOVER = "#9E7B2F"
-    ACCENT_LIGHT = "#FAF4E6"
-    ACCENT_SUBTLE = "#F5EACB"
-    ACCENT_DARK = "#785F23"
+    # Restrained Forensic Muted Bronze / Gold Accent System
+    ACCENT = "#A77B35"
+    ACCENT_GOLD = "#A77B35"
+    ACCENT_HOVER = "#896126"
+    ACCENT_LIGHT = "#F8F3E9"
+    ACCENT_SUBTLE = "#F4F0E7"
+    ACCENT_DARK = "#78350F"
 
     # Navigation
-    NAV_INDICATOR = "#B08D3A"
-    NAV_SELECTED_BG = "#FAF4E6"
+    NAV_INDICATOR = "#A77B35"
+    NAV_SELECTED_BG = "#F4F0E7"
 
     # Status Indicators (Forensic Precision)
     SUCCESS = "#16A34A"
@@ -80,13 +80,13 @@ class Fonts:
     FAMILY_MONO = "Consolas"
     FALLBACK_MONO = "Courier New"
 
-    # Sizes (px)
-    SIZE_TITLE = 18
-    SIZE_HEADING = 14
-    SIZE_SUBHEADING = 13
-    SIZE_BODY = 12
-    SIZE_SMALL = 11
-    SIZE_TINY = 10
+    # Sizes (px) — increased by +1 to +2 for improved readability and alignment
+    SIZE_TITLE = 20
+    SIZE_HEADING = 18
+    SIZE_SUBHEADING = 15
+    SIZE_BODY = 14
+    SIZE_SMALL = 13
+    SIZE_TINY = 12
 
     # Weights
     WEIGHT_NORMAL = "normal"
@@ -125,62 +125,65 @@ class Sizes:
     ICON_XL = 28
 
     # Toolbar
-    TOOLBAR_HEIGHT = 42
+    TOOLBAR_HEIGHT = 46
     TOOLBAR_ICON = 18
 
     # Navigation
-    NAV_WIDTH = 230
+    NAV_WIDTH = 240
     NAV_ITEM_HEIGHT = 38
     NAV_INDICATOR_WIDTH = 3
 
     # Inspector
-    INSPECTOR_WIDTH = 260
+    INSPECTOR_WIDTH = 320
 
     # Buttons
-    BUTTON_HEIGHT = 30
-    BUTTON_HEIGHT_SM = 26
-    BUTTON_RADIUS = 4
+    BUTTON_HEIGHT = 34
+    BUTTON_HEIGHT_SM = 28
+    BUTTON_RADIUS = 6
 
     # Inputs
-    INPUT_HEIGHT = 30
-    COMBO_HEIGHT = 30
+    INPUT_HEIGHT = 34
+    COMBO_HEIGHT = 34
 
     # Scrollbar
-    SCROLLBAR_WIDTH = 8
+    SCROLLBAR_WIDTH = 9
 
     # Status bar
-    STATUSBAR_HEIGHT = 28
+    STATUSBAR_HEIGHT = 32
 
 
 class Bg:
     WHITE = "#FFFFFF"
-    PRIMARY = "#F8FAFC"
-    SECONDARY = "#F1F5F9"
+    PRIMARY = "#FFFFFF"
+    SECONDARY = "#F5F7FA"
     INPUT = "#FFFFFF"
     CARD = "#FFFFFF"
-    HOVER = "#F1F5F9"
-    SELECTED = "#FAF4E6"
+    HOVER = "#F5F7FA"
+    SELECTED = "#F4F0E7"
 
 
 class Border:
-    DEFAULT = "#E2E8F0"
-    SUBTLE = "#F1F5F9"
-    LIGHT = "#F1F5F9"
+    DEFAULT = "#D5DCE5"
+    SUBTLE = "#E5E9EF"
+    LIGHT = "#E5E9EF"
     DARK = "#CBD5E1"
-    FOCUS = "#B08D3A"
-    HOVER = "#B08D3A"
+    FOCUS = "#A77B35"
+    HOVER = "#A77B35"
+    BOLD = "#202B3C"
+    GOLD = "#A77B35"
+    GOLD_SHADOW = "#E5E9EF"
 
 
 class Text:
-    PRIMARY = "#0F172A"
-    SECONDARY = "#475569"
+    PRIMARY = "#202B3C"
+    SECONDARY = "#64748B"
     MUTED = "#94A3B8"
     TERTIARY = "#94A3B8"
     INVERSE = "#FFFFFF"
 
 
 class Brand:
-    GOLD = "#B08D3A"
-    GOLD_LIGHT = "#FAF4E6"
-    GOLD_HOVER = "#9E7B2F"
-    GOLD_DARK = "#785F23"
+    GOLD = "#A77B35"
+    GOLD_LIGHT = "#F8F3E9"
+    GOLD_HOVER = "#896126"
+    GOLD_DARK = "#78350F"

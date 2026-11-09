@@ -32,8 +32,8 @@ class AntordrishtiSplash(QSplashScreen):
         # Create a blank white pixmap as base
         pixmap = QPixmap(620, 400)
         pixmap.fill(QColor("#FFFFFF"))
-        super().__init__(pixmap, Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.FramelessWindowHint)
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(pixmap, Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint)
 
         # Animation state
         self._progress = 0.0       # 0.0 → 1.0 overall progress
@@ -57,7 +57,7 @@ class AntordrishtiSplash(QSplashScreen):
 
     def _set_progress(self, val):
         self._progress = val
-        self.repaint()
+        self.update()
 
     progress = pyqtProperty(float, _get_progress, _set_progress)
 
@@ -66,7 +66,7 @@ class AntordrishtiSplash(QSplashScreen):
 
     def _set_hue_offset(self, val):
         self._hue_offset = val
-        self.repaint()
+        self.update()
 
     hue_offset = pyqtProperty(float, _get_hue_offset, _set_hue_offset)
 
@@ -83,11 +83,19 @@ class AntordrishtiSplash(QSplashScreen):
         self._hue_anim.setDuration(self._duration_ms)
         self._hue_anim.setStartValue(0.0)
         self._hue_anim.setEndValue(360.0)
-        self._hue_anim.setEasingCurve(QEasingCurve.Type.Linear)
+        self._hue_anim.setEasingCurve(QEasingCurve.Linear)
         self._hue_anim.start()
 
         # Start frame timer
         self._frame_timer.start()
+
+    def closeEvent(self, event):
+        """Cleanly terminate animations and timers before widget destruction."""
+        if hasattr(self, '_frame_timer') and self._frame_timer.isActive():
+            self._frame_timer.stop()
+        if hasattr(self, '_hue_anim'):
+            self._hue_anim.stop()
+        super().closeEvent(event)
 
     def _tick(self):
         """Per-frame update."""
@@ -114,179 +122,196 @@ class AntordrishtiSplash(QSplashScreen):
             self._text_reveal = 1.0
 
         self._progress = t
-        self.repaint()
+        self.update()
 
         if t >= 1.0:
-            self._frame_timer.stop()
+            if hasattr(self, '_frame_timer') and self._frame_timer.isActive():
+                self._frame_timer.stop()
+            if hasattr(self, '_hue_anim'):
+                self._hue_anim.stop()
             self.close()
             if self._done_callback:
                 self._done_callback()
 
+    def closeEvent(self, event):
+        """Ensure all background timers and animations terminate immediately on close."""
+        try:
+            if hasattr(self, '_frame_timer') and self._frame_timer.isActive():
+                self._frame_timer.stop()
+            if hasattr(self, '_hue_anim'):
+                self._hue_anim.stop()
+        except Exception:
+            pass
+        super().closeEvent(event)
+
     # ── Paint ──────────────────────────────────────────────────
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        if not painter.isActive():
+        if not self.isVisible() or self.width() <= 0 or self.height() <= 0:
             return
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter = QPainter()
+        if not painter.begin(self):
+            return
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setRenderHint(QPainter.TextAntialiasing)
 
-        w = self.width()
-        h = self.height()
+            w = self.width()
+            h = self.height()
 
-        # Background — pure white
-        painter.fillRect(0, 0, w, h, QColor("#FFFFFF"))
+            # Background — pure white
+            painter.fillRect(0, 0, w, h, QColor("#FFFFFF"))
 
-        # Apply global opacity
-        painter.setOpacity(self._opacity)
+            # Apply global opacity
+            painter.setOpacity(self._opacity)
 
-        # ── Subtle border ──
-        painter.setPen(QPen(QColor("#E2E8F0"), 1))
-        painter.drawRect(0, 0, w - 1, h - 1)
+            # ── Subtle border ──
+            painter.setPen(QPen(QColor("#E2E8F0"), 1))
+            painter.drawRect(0, 0, w - 1, h - 1)
 
-        # ── Bengali title: "অন্তর্দৃষ্টি" ──
-        bengali_y = h * 0.28
-        if self._text_reveal > 0.0:
-            bengali_opacity = min(1.0, self._text_reveal / 0.2)
-            painter.setOpacity(self._opacity * bengali_opacity)
+            # ── Bengali title: "অন্তর্দৃষ্টি" ──
+            bengali_y = h * 0.28
+            if self._text_reveal > 0.0:
+                bengali_opacity = min(1.0, self._text_reveal / 0.2)
+                painter.setOpacity(self._opacity * bengali_opacity)
 
-            bengali_font = QFont("Nirmala UI", 18, QFont.Weight.Normal)
-            painter.setFont(bengali_font)
-            painter.setPen(QColor("#0F766E"))
+                bengali_font = QFont("Nirmala UI", 18, QFont.Normal)
+                painter.setFont(bengali_font)
+                painter.setPen(QColor("#0F766E"))
 
-            bfm = QFontMetrics(bengali_font)
-            b_w = bfm.horizontalAdvance(self._TITLE_BENGALI)
-            painter.drawText(QPointF((w - b_w) / 2, bengali_y), self._TITLE_BENGALI)
+                bfm = QFontMetrics(bengali_font)
+                b_w = bfm.horizontalAdvance(self._TITLE_BENGALI)
+                painter.drawText(QPointF((w - b_w) / 2, bengali_y), self._TITLE_BENGALI)
 
-        painter.setOpacity(self._opacity)
+            painter.setOpacity(self._opacity)
 
-        # ── Separator: "|" ──
-        sep_y = bengali_y + 20
-        if self._text_reveal > 0.1:
-            sep_opacity = min(1.0, (self._text_reveal - 0.1) / 0.15)
-            painter.setOpacity(self._opacity * sep_opacity)
+            # ── Separator: "|" ──
+            sep_y = bengali_y + 20
+            if self._text_reveal > 0.1:
+                sep_opacity = min(1.0, (self._text_reveal - 0.1) / 0.15)
+                painter.setOpacity(self._opacity * sep_opacity)
 
-            sep_font = QFont("Segoe UI", 14, QFont.Weight.Thin)
-            painter.setFont(sep_font)
-            painter.setPen(QColor("#CBD5E1"))
+                sep_font = QFont("Segoe UI", 14, QFont.Thin)
+                painter.setFont(sep_font)
+                painter.setPen(QColor("#CBD5E1"))
 
-            sfm = QFontMetrics(sep_font)
-            # Draw a thin horizontal line instead of pipe for elegance
-            line_w = 60
-            line_x = (w - line_w) / 2
-            painter.drawLine(int(line_x), int(sep_y), int(line_x + line_w), int(sep_y))
+                sfm = QFontMetrics(sep_font)
+                # Draw a thin horizontal line instead of pipe for elegance
+                line_w = 60
+                line_x = (w - line_w) / 2
+                painter.drawLine(int(line_x), int(sep_y), int(line_x + line_w), int(sep_y))
 
-        painter.setOpacity(self._opacity)
+            painter.setOpacity(self._opacity)
 
-        # ── Title: "ANTORDRISHTI" with hue gradient ──
-        title_font = QFont("Segoe UI", 32, QFont.Weight.Bold)
-        title_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 4.0)
-        painter.setFont(title_font)
+            # ── Title: "ANTORDRISHTI" with hue gradient ──
+            title_font = QFont("Segoe UI", 32, QFont.Bold)
+            title_font.setLetterSpacing(QFont.AbsoluteSpacing, 4.0)
+            painter.setFont(title_font)
 
-        fm = QFontMetrics(title_font)
-        title = self._TITLE
-        visible_count = max(0, int(self._text_reveal * len(title) + 0.99))
-        visible_text = title[:visible_count]
+            fm = QFontMetrics(title_font)
+            title = self._TITLE
+            visible_count = max(0, int(self._text_reveal * len(title) + 0.99))
+            visible_text = title[:visible_count]
 
-        # Calculate starting x for centering full title
-        full_width = fm.horizontalAdvance(title)
-        start_x = (w - full_width) / 2
-        title_y = sep_y + 42
+            # Calculate starting x for centering full title
+            full_width = fm.horizontalAdvance(title)
+            start_x = (w - full_width) / 2
+            title_y = sep_y + 42
 
-        # Draw each visible letter with shifted hue color
-        x = start_x
-        for i, char in enumerate(visible_text):
-            # Calculate hue for this character
-            char_phase = (i / len(title)) * 360.0
-            hue = (self._hue_offset + char_phase) % 360.0
+            # Draw each visible letter with shifted hue color
+            x = start_x
+            for i, char in enumerate(visible_text):
+                # Calculate hue for this character
+                char_phase = (i / len(title)) * 360.0
+                hue = (self._hue_offset + char_phase) % 360.0
 
-            # Map hue to our palette stops
-            color = self._hue_to_color(hue)
+                # Map hue to our palette stops
+                color = self._hue_to_color(hue)
 
-            # Slight entrance animation for the newest letter
-            if i == visible_count - 1 and self._text_reveal < 1.0:
-                frac = (self._text_reveal * len(title)) % 1.0
-                letter_opacity = frac
-                painter.setOpacity(self._opacity * letter_opacity)
-            else:
-                painter.setOpacity(self._opacity)
+                # Slight entrance animation for the newest letter
+                if i == visible_count - 1 and self._text_reveal < 1.0:
+                    frac = (self._text_reveal * len(title)) % 1.0
+                    letter_opacity = frac
+                    painter.setOpacity(self._opacity * letter_opacity)
+                else:
+                    painter.setOpacity(self._opacity)
 
-            painter.setPen(color)
-            char_w = fm.horizontalAdvance(char)
-            painter.drawText(QPointF(x, title_y), char)
-            x += char_w
+                painter.setPen(color)
+                char_w = fm.horizontalAdvance(char)
+                painter.drawText(QPointF(x, title_y), char)
+                x += char_w
 
-        painter.setOpacity(self._opacity)
+            painter.setOpacity(self._opacity)
 
-        # ── Subtitle ──
-        if self._text_reveal > 0.3:
-            sub_opacity = min(1.0, (self._text_reveal - 0.3) / 0.3)
-            painter.setOpacity(self._opacity * sub_opacity)
+            # ── Subtitle ──
+            if self._text_reveal > 0.3:
+                sub_opacity = min(1.0, (self._text_reveal - 0.3) / 0.3)
+                painter.setOpacity(self._opacity * sub_opacity)
 
-            sub_font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
-            sub_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.5)
-            painter.setFont(sub_font)
-            painter.setPen(QColor("#64748B"))
+                sub_font = QFont("Segoe UI", 9, QFont.DemiBold)
+                sub_font.setLetterSpacing(QFont.AbsoluteSpacing, 2.5)
+                painter.setFont(sub_font)
+                painter.setPen(QColor("#64748B"))
 
-            sub_fm = QFontMetrics(sub_font)
-            sub_w = sub_fm.horizontalAdvance(self._SUBTITLE)
-            painter.drawText(QPointF((w - sub_w) / 2, title_y + 32), self._SUBTITLE)
+                sub_fm = QFontMetrics(sub_font)
+                sub_w = sub_fm.horizontalAdvance(self._SUBTITLE)
+                painter.drawText(QPointF((w - sub_w) / 2, title_y + 32), self._SUBTITLE)
 
-        # ── Version ──
-        if self._text_reveal > 0.6:
-            ver_opacity = min(1.0, (self._text_reveal - 0.6) / 0.2)
-            painter.setOpacity(self._opacity * ver_opacity)
+            # ── Version ──
+            if self._text_reveal > 0.6:
+                ver_opacity = min(1.0, (self._text_reveal - 0.6) / 0.2)
+                painter.setOpacity(self._opacity * ver_opacity)
 
-            ver_font = QFont("Segoe UI", 9, QFont.Weight.Normal)
-            painter.setFont(ver_font)
-            painter.setPen(QColor("#94A3B8"))
+                ver_font = QFont("Segoe UI", 9, QFont.Normal)
+                painter.setFont(ver_font)
+                painter.setPen(QColor("#94A3B8"))
 
-            ver_fm = QFontMetrics(ver_font)
-            ver_w = ver_fm.horizontalAdvance(self._VERSION)
-            painter.drawText(QPointF((w - ver_w) / 2, title_y + 54), self._VERSION)
+                ver_fm = QFontMetrics(ver_font)
+                ver_w = ver_fm.horizontalAdvance(self._VERSION)
+                painter.drawText(QPointF((w - ver_w) / 2, title_y + 54), self._VERSION)
 
-        painter.setOpacity(self._opacity)
+            painter.setOpacity(self._opacity)
 
-        # ── Progress bar at bottom ──
-        bar_h = 3
-        bar_y = h - bar_h - 20
-        bar_margin = 80
+            # ── Progress bar at bottom ──
+            bar_h = 3
+            bar_y = h - bar_h - 20
+            bar_margin = 80
 
-        # Track
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#F1F5F9"))
-        painter.drawRoundedRect(
-            int(bar_margin), int(bar_y),
-            int(w - 2 * bar_margin), bar_h,
-            1, 1
-        )
-
-        # Fill
-        fill_w = int((w - 2 * bar_margin) * self._progress)
-        if fill_w > 0:
-            gradient = QLinearGradient(bar_margin, 0, w - bar_margin, 0)
-            gradient.setColorAt(0.0, QColor("#0D9488"))   # teal
-            gradient.setColorAt(0.4, QColor("#1A73B5"))   # blue
-            gradient.setColorAt(0.7, QColor("#7C3AED"))   # violet
-            gradient.setColorAt(1.0, QColor("#06B6D4"))   # cyan
-            painter.setBrush(gradient)
+            # Track
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#F1F5F9"))
             painter.drawRoundedRect(
                 int(bar_margin), int(bar_y),
-                fill_w, bar_h,
+                int(w - 2 * bar_margin), bar_h,
                 1, 1
             )
 
-        # ── "Loading..." text ──
-        if self._progress < 0.95:
-            load_font = QFont("Segoe UI", 9)
-            painter.setFont(load_font)
-            painter.setPen(QColor("#94A3B8"))
-            load_text = "Initializing forensic workspace..."
-            lfm = QFontMetrics(load_font)
-            lw = lfm.horizontalAdvance(load_text)
-            painter.drawText(QPointF((w - lw) / 2, bar_y - 10), load_text)
+            # Fill
+            fill_w = int((w - 2 * bar_margin) * self._progress)
+            if fill_w > 0:
+                gradient = QLinearGradient(bar_margin, 0, w - bar_margin, 0)
+                gradient.setColorAt(0.0, QColor("#0D9488"))   # teal
+                gradient.setColorAt(0.4, QColor("#1A73B5"))   # blue
+                gradient.setColorAt(0.7, QColor("#7C3AED"))   # violet
+                gradient.setColorAt(1.0, QColor("#06B6D4"))   # cyan
+                painter.setBrush(gradient)
+                painter.drawRoundedRect(
+                    int(bar_margin), int(bar_y),
+                    fill_w, bar_h,
+                    1, 1
+                )
 
-        painter.end()
+            # ── "Loading..." text ──
+            if self._progress < 0.95:
+                load_font = QFont("Segoe UI", 9)
+                painter.setFont(load_font)
+                painter.setPen(QColor("#94A3B8"))
+                load_text = "Initializing forensic workspace..."
+                lfm = QFontMetrics(load_font)
+                lw = lfm.horizontalAdvance(load_text)
+                painter.drawText(QPointF((w - lw) / 2, bar_y - 10), load_text)
+        finally:
+            painter.end()
 
     def _hue_to_color(self, hue: float) -> QColor:
         """Map a 0-360 hue value to our curated palette."""

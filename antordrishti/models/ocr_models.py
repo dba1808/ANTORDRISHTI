@@ -49,13 +49,22 @@ class PreprocessingStep:
 
 @dataclass
 class WordRegion:
-    """Bounding box and confidence for a detected word."""
+    """Bounding box, script, language, and provenance for a detected word/block region."""
     region_id: str = ""
     page_number: int = 1
     text: str = ""
     confidence: float = 0.0
     box: Tuple[int, int, int, int] = (0, 0, 0, 0)  # x, y, w, h
     engine: str = ""
+    region_type: str = "text"                       # paragraph, heading, line, word, block
+    order: int = 0
+    script: str = "Unknown"
+    language: str = "Unknown"
+    candidate_languages: List[str] = field(default_factory=list)
+    language_status: str = "IDENTIFIED"             # "IDENTIFIED", "LANGUAGE INCONCLUSIVE", "MIXED"
+    language_confidence: float = 0.0
+    model_version: str = ""
+    warnings: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -115,9 +124,12 @@ class OCRPageResult:
     """OCR result for a single page."""
 
     page_number: int = 1
-    text: str = ""  # Main extracted text
-    raw_text: str = ""  # Untouched raw text from the engine
-    normalized_text: str = ""  # Unicode normalized text
+    page_classification: str = ""      # "Native Digital Text", "Scanned Image", "Mixed", "Empty / Blank"
+    document_mode: str = "printed"      # "printed" or "handwritten"
+    text: str = ""                     # Main extracted text
+    raw_text: str = ""                 # Untouched raw text from the engine
+    normalized_text: str = ""          # Unicode normalized text (NFC)
+    examiner_edited_text: str = ""     # Examiner manual corrections (separated from machine text)
     language_result: Optional[LanguageIdentificationResult] = None
     script_result: Optional[ScriptDetectionResult] = None
     quality_report: Optional[ImageQualityReport] = None
@@ -141,6 +153,7 @@ class OCRDocumentResult:
 
     file_path: str = ""
     file_name: str = ""
+    document_mode: str = "printed"       # "printed" or "handwritten"
     original_sha256: str = ""
     page_results: List[OCRPageResult] = field(default_factory=list)
 

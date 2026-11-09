@@ -100,7 +100,7 @@ class HistogramPage(QWidget):
         layout.addWidget(header_bar)
 
         # ── Main Splitter: Canvas vs Controls ────────────────
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = QSplitter(Qt.Horizontal)
         splitter.setStyleSheet("QSplitter::handle { background-color: #E2E8F0; width: 1px; }")
 
         # ── Left: Main Histogram Plot Canvas Workspace ───────
@@ -165,7 +165,7 @@ class HistogramPage(QWidget):
         right_panel = QScrollArea()
         right_panel.setWidgetResizable(True)
         right_panel.setFixedWidth(340)
-        right_panel.setFrameShape(QFrame.Shape.NoFrame)
+        right_panel.setFrameShape(QFrame.NoFrame)
         right_panel.setStyleSheet("QScrollArea { background-color: #FFFFFF; border-left: 1px solid #E2E8F0; }")
 
         right_widget = QWidget()

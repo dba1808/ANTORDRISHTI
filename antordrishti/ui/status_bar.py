@@ -19,8 +19,9 @@ class ForensicStatusBar(QStatusBar):
         self.setStyleSheet("""
             QStatusBar {
                 background-color: #F8FAFC;
-                border-top: 1px solid #E2E8F0;
-                min-height: 28px;
+                border-top: 1px solid #CBD5E1;
+                min-height: 32px;
+                padding: 0px 8px;
             }
         """)
 
@@ -41,7 +42,7 @@ class ForensicStatusBar(QStatusBar):
 
         # Status
         self._status_dot = QLabel("●")
-        self._status_dot.setStyleSheet(f"color: {Colors.SUCCESS}; font-size: 10px;")
+        self._status_dot.setStyleSheet(f"color: {Colors.SUCCESS}; font-size: 11px;")
         self._status_label = self._make_label("Ready")
         status_widget = QWidget()
         status_layout = QHBoxLayout(status_widget)
@@ -87,7 +88,7 @@ class ForensicStatusBar(QStatusBar):
             AppStatus.ERROR: Colors.ERROR,
         }
         color = color_map.get(status, Colors.TEXT_TERTIARY)
-        self._status_dot.setStyleSheet(f"color: {color}; font-size: 10px;")
+        self._status_dot.setStyleSheet(f"color: {color}; font-size: 11px;")
 
     def set_page(self, current: int, total: int):
         self._page_label.setText(f"Page: {current} / {total}")
@@ -104,15 +105,15 @@ class ForensicStatusBar(QStatusBar):
             "Invalid": Colors.ERROR,
         }.get(status, Colors.TEXT_TERTIARY)
         self._integrity_label.setStyleSheet(
-            f"font-size: 11px; color: {color}; font-weight: 600; padding: 0px 4px;"
+            f"font-size: 12px; color: {color}; font-weight: 600; padding: 0px 4px;"
         )
 
     def _make_label(self, text: str) -> QLabel:
         label = QLabel(text)
-        label.setStyleSheet("font-size: 11px; color: #475569; font-weight: 500;")
+        label.setStyleSheet("font-size: 12px; color: #475569; font-weight: 500;")
         return label
 
     def _make_separator(self) -> QLabel:
         sep = QLabel("|")
-        sep.setStyleSheet("color: #CBD5E1; font-size: 11px; padding: 0 4px;")
+        sep.setStyleSheet("color: #E2E8F0; font-size: 12px; padding: 0 6px;")
         return sep

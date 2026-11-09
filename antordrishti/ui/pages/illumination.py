@@ -24,10 +24,10 @@ class IlluminationPage(QWidget):
 
         # Title Bar
         title_bar = QWidget()
-        title_bar.setFixedHeight(48)
+        title_bar.setFixedHeight(52)
         title_bar.setStyleSheet(f"""
-            background-color: {Colors.CANVAS};
-            border-bottom: 1px solid {Colors.BORDER_LIGHT};
+            background-color: {Colors.PANEL};
+            border-bottom: 1px solid {Colors.BORDER};
         """)
         tb = QHBoxLayout(title_bar)
         tb.setContentsMargins(Spacing.LG, 0, Spacing.LG, 0)
@@ -44,16 +44,16 @@ class IlluminationPage(QWidget):
         content.addWidget(EngineNotConnectedWidget("Illumination"), 1)
 
         right = QFrame()
-        right.setFixedWidth(260)
-        right.setStyleSheet(f"""
-            QFrame {{
-                background-color: {Colors.CANVAS};
-                border: 1px solid {Colors.BORDER_LIGHT};
+        right.setFixedWidth(270)
+        right.setStyleSheet("""
+            QFrame {
+                background-color: #FFFFFF;
+                border: 1px solid #E2D9C8;
                 border-radius: 8px;
-            }}
+            }
         """)
         r_layout = QVBoxLayout(right)
-        r_layout.setContentsMargins(Spacing.MD, Spacing.MD, Spacing.MD, Spacing.MD)
+        r_layout.setContentsMargins(Spacing.LG, Spacing.LG, Spacing.LG, Spacing.LG)
         r_layout.setSpacing(Spacing.SM)
 
         fields = [

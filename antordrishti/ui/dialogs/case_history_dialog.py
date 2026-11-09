@@ -148,9 +148,9 @@ class CaseHistoryDialog(QDialog):
                 status = case_data.get("status", "Open")
                 status_item = QTableWidgetItem(status)
                 if status == "Open":
-                    status_item.setForeground(Qt.GlobalColor.darkGreen)
+                    status_item.setForeground(Qt.darkGreen)
                 elif status == "Closed":
-                    status_item.setForeground(Qt.GlobalColor.darkRed)
+                    status_item.setForeground(Qt.darkRed)
                 self._table.setItem(row, 4, status_item)
         except Exception:
             pass

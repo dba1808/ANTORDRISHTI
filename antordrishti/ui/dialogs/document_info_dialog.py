@@ -20,18 +20,22 @@ class DocumentInfoDialog(QDialog):
     def __init__(self, doc: Optional[DocumentModel] = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Document Properties — Antordrishti")
-        self.setMinimumSize(480, 440)
+        self.setMinimumSize(520, 480)
         self.setStyleSheet(f"background-color: {Colors.PANEL};")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(Spacing.XXL, Spacing.XL, Spacing.XXL, Spacing.XL)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(Spacing.MD)
 
         title = QLabel("Document Properties")
         title.setStyleSheet(
-            f"font-size: 16px; font-weight: 600; color: {Colors.TEXT_PRIMARY};"
+            f"font-size: 17px; font-weight: 700; color: {Colors.TEXT_PRIMARY};"
         )
         layout.addWidget(title)
+
+        desc = QLabel("Detailed forensic file properties, metadata, and cryptographic digests.")
+        desc.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_SECONDARY};")
+        layout.addWidget(desc)
         layout.addWidget(Separator())
 
         if doc:
@@ -54,7 +58,7 @@ class DocumentInfoDialog(QDialog):
             layout.addWidget(md5_row)
         else:
             no_doc = QLabel("No document is currently loaded.")
-            no_doc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            no_doc.setAlignment(Qt.AlignCenter)
             no_doc.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_TERTIARY};")
             layout.addWidget(no_doc)
 

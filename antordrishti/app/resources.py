@@ -81,6 +81,8 @@ class Icons:
     FIT = "mdi.fit-to-screen-outline"
     PREV_PAGE = "mdi.chevron-left"
     NEXT_PAGE = "mdi.chevron-right"
+    FIRST_PAGE = "mdi.page-first"
+    LAST_PAGE = "mdi.page-last"
     LAYERS = "mdi.layers-outline"
 
     # General

@@ -20,14 +20,13 @@ class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("About Antordrishti")
-        self.setFixedSize(420, 380)
+        self.setFixedSize(440, 400)
         self.setStyleSheet(f"background-color: {Colors.PANEL};")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(Spacing.XXL, Spacing.XL,
-                                  Spacing.XXL, Spacing.XL)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(Spacing.MD)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setAlignment(Qt.AlignTop)
 
         # App name
         name = QLabel(f"\u0985\u09a8\u09cd\u09a4\u09b0\u09cd\u09a6\u09c3\u09b7\u09cd\u099f\u09bf | {APP_NAME}")
@@ -35,13 +34,13 @@ class AboutDialog(QDialog):
             f"font-size: 20px; font-weight: 700; color: {Colors.ACCENT};"
             f" letter-spacing: 1.5px;"
         )
-        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name.setAlignment(Qt.AlignCenter)
         layout.addWidget(name)
 
         # Subtitle
         sub = QLabel("Document Forensic & Authenticity Analysis Suite")
         sub.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_SECONDARY};")
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub.setAlignment(Qt.AlignCenter)
         layout.addWidget(sub)
 
         layout.addWidget(Separator())
@@ -58,7 +57,7 @@ class AboutDialog(QDialog):
         desc = QLabel(APP_DESCRIPTION)
         desc.setWordWrap(True)
         desc.setStyleSheet(f"font-size: 11px; color: {Colors.TEXT_SECONDARY};")
-        desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        desc.setAlignment(Qt.AlignCenter)
         layout.addWidget(desc)
 
         layout.addStretch()

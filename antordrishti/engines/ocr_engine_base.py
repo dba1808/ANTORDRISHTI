@@ -66,8 +66,20 @@ class OCREngineBase(ABC):
         ...
 
     def supports_language(self, lang_code: str) -> bool:
-        """Check if a specific language code is supported."""
-        return lang_code in self.supported_languages()
+        """Check if a specific language code or language name is supported."""
+        if not self.is_available():
+            return False
+        langs = self.supported_languages()
+        if not langs:
+            return False
+        if lang_code in langs:
+            return True
+        # Also check language names in values case-insensitively
+        target = lang_code.strip().lower()
+        for k, v in langs.items():
+            if k.lower() == target or v.lower() == target or target in v.lower():
+                return True
+        return False
 
     def get_status_message(self) -> str:
         """Human-readable status message."""

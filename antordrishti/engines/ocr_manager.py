@@ -64,6 +64,18 @@ class OCRManager:
             return
         self._initialized = True
 
+        # Register IndicOCR (when installed and weights are present)
+        try:
+            from engines.indic_ocr_engine import IndicOCREngine
+            indic = IndicOCREngine()
+            if indic.is_available():
+                self._engines.append(indic)
+                logger.info(f"Registered: {indic.get_status_message()}")
+            else:
+                logger.info("IndicOCR not ready (weights not downloaded)")
+        except Exception as e:
+            logger.debug(f"IndicOCR registration notice: {e}")
+
         # Register Tesseract (always try)
         try:
             tess = TesseractEngine()
@@ -112,6 +124,15 @@ class OCRManager:
         self.initialize()
         return self._engines[0] if self._engines else None
 
+    def get_engine_by_name(self, name: str) -> Optional[OCREngineBase]:
+        """Find an available engine by name or case-insensitive match."""
+        self.initialize()
+        n = name.lower().strip()
+        for eng in self._engines:
+            if eng.name().lower() == n or n in eng.name().lower():
+                return eng
+        return None
+
     def get_engine_for_language(self, language_name: str) -> Optional[OCREngineBase]:
         """Select the best engine for a given language.
 
@@ -125,7 +146,10 @@ class OCRManager:
         fallback_code = DEVANAGARI_FALLBACK_LANGUAGES.get(language_name)
 
         for engine in self._engines:
-            if isinstance(engine, TesseractEngine):
+            if engine.name() == "IndicOCR":
+                if engine.is_available() and engine.supports_language(language_name):
+                    return engine
+            elif isinstance(engine, TesseractEngine):
                 if tess_code and engine.supports_language(tess_code):
                     return engine
                 if fallback_code and engine.supports_language(fallback_code):
@@ -135,8 +159,7 @@ class OCRManager:
                     return engine
             else:
                 # Generic check for other engines
-                supported = engine.supported_languages()
-                if language_name.lower() in [v.lower() for v in supported.values()]:
+                if engine.supports_language(language_name):
                     return engine
 
         return None
@@ -152,7 +175,8 @@ class OCRManager:
         """Return all 22 Indian languages with their support status.
 
         Returns dict: {language_name: {"supported": bool, "engine": str,
-                       "script": str, "model_type": "direct"|"fallback"|"none"}}
+                       "script": str, "model_type": "direct"|"fallback"|"none",
+                       "status": str, "limitations": str}}
         """
         self.initialize()
         result: Dict[str, Dict[str, Any]] = {}
@@ -164,25 +188,30 @@ class OCRManager:
                 "script": info["script"],
                 "family": info["family"],
                 "model_type": "none",
+                "status": "Unsupported",
+                "limitations": "",
             }
 
             engine = self.get_engine_for_language(lang_name)
             if engine:
-                entry["supported"] = True
                 entry["engine"] = engine.name()
-                if lang_name in INDIAN_LANGUAGE_TO_TESS_CODE:
-                    entry["model_type"] = "direct"
-                elif lang_name in DEVANAGARI_FALLBACK_LANGUAGES:
-                    entry["model_type"] = "fallback"
+                if isinstance(engine, TesseractEngine):
+                    sup_info = engine.get_language_support_info(lang_name)
+                    entry["supported"] = "Verified" in sup_info["status"] or "fallback" in sup_info["status"]
+                    entry["model_type"] = sup_info["model_type"]
+                    entry["status"] = sup_info["status"]
+                    entry["limitations"] = sup_info["limitations"]
                 else:
-                    entry["model_type"] = "direct" # PaddleOCR
+                    entry["supported"] = True
+                    entry["model_type"] = "direct"
+                    entry["status"] = "Verified"
 
             result[lang_name] = entry
 
         return result
 
     def run_dual_engine(self, image: np.ndarray, language_name: str = "", config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        """Run OCR using both Tesseract and PaddleOCR if available for the given language."""
+        """Run OCR across available engines (Tesseract, IndicOCR, PaddleOCR) for consensus evaluation."""
         self.initialize()
         results = []
         
@@ -192,9 +221,13 @@ class OCRManager:
 
         tesseract = None
         paddle = None
+        indic = None
         
         for engine in self._engines:
-            if isinstance(engine, TesseractEngine):
+            if engine.name() == "IndicOCR" and engine.is_available():
+                if engine.supports_language(language_name):
+                    indic = engine
+            elif isinstance(engine, TesseractEngine):
                 if tess_code and engine.supports_language(tess_code):
                     tesseract = engine
                 elif fallback_code and engine.supports_language(fallback_code):
@@ -204,25 +237,55 @@ class OCRManager:
                     paddle = engine
                     
         # If no explicit engine found for language, try to get primary engine
-        if not tesseract and not paddle:
+        if not tesseract and not paddle and not indic:
             primary = self.get_primary_engine()
             if primary:
                 if isinstance(primary, TesseractEngine):
                     tesseract = primary
                 elif isinstance(primary, PaddleOCREngine):
                     paddle = primary
+                elif primary.name() == "IndicOCR":
+                    indic = primary
                     
+        fallback_chain: List[str] = []
+        if indic:
+            try:
+                res = indic.recognize(image, lang_code=language_name, config=config)
+                if res and res.get("text"):
+                    res["engine_role"] = "primary"
+                    results.append(res)
+                else:
+                    fallback_chain.append("IndicOCR (empty output)")
+            except Exception as e:
+                logger.error(f"IndicOCR dual-run error: {e}")
+                fallback_chain.append(f"IndicOCR (error: {e})")
+        else:
+            fallback_chain.append("IndicOCR (not installed / weights missing)")
+
         if tesseract:
             lang = tess_code or fallback_code or ""
-            res = tesseract.recognize(image, lang_code=lang, config=config)
-            if res and res.get("text"):
-                results.append(res)
+            try:
+                res = tesseract.recognize(image, lang_code=lang, config=config)
+                if res and res.get("text"):
+                    if fallback_chain:
+                        res["fallback_chain"] = list(fallback_chain)
+                        res["engine_role"] = "fallback"
+                    else:
+                        res["engine_role"] = "consensus"
+                    results.append(res)
+            except Exception as e:
+                logger.error(f"Tesseract recognize error: {e}")
+                fallback_chain.append(f"Tesseract (error: {e})")
                 
-        if paddle:
-            # paddle maps language_name internally in its recognize method
-            res = paddle.recognize(image, lang_code=language_name, config=config)
-            if res and res.get("text"):
-                results.append(res)
+        if paddle and not results:
+            try:
+                res = paddle.recognize(image, lang_code=language_name, config=config)
+                if res and res.get("text"):
+                    res["engine_role"] = "tertiary_fallback"
+                    res["fallback_chain"] = list(fallback_chain)
+                    results.append(res)
+            except Exception as e:
+                logger.error(f"PaddleOCR recognize error: {e}")
                 
         if not results:
             # Return empty result with primary engine name for UI fallback
@@ -232,6 +295,7 @@ class OCRManager:
                 "word_confidences": [],
                 "engine": self.get_primary_engine().name() if self.get_primary_engine() else "None",
                 "lang_code": language_name,
+                "fallback_chain": list(fallback_chain),
                 "error": "No text detected by any engine.",
             }]
             
@@ -384,38 +448,75 @@ class OCRManager:
         return False
 
     def calculate_consensus(self, runs: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Compare multiple OCR runs and calculate consensus."""
+        """Compare multiple OCR runs without fabricating scores or text.
+
+        Preserves individual provenance, identifies disagreement tokens,
+        and avoids artificial confidence blending.
+        """
         if not runs:
-            return {"overall_confidence": 0.0, "agreement_level": "None", "overlap_score": 0.0}
-            
-        texts = [r.get("text", "").strip() for r in runs if r.get("text", "").strip()]
-        if not texts:
-            return {"overall_confidence": 0.0, "agreement_level": "Low", "overlap_score": 0.0}
-            
-        if len(texts) == 1:
-            return {"overall_confidence": runs[0].get("confidence", 0.0), "agreement_level": "N/A (Single Run)", "overlap_score": 1.0}
-            
-        t1 = set(texts[0].split())
-        t2 = set(texts[1].split())
-        
-        if not t1 or not t2:
-            avg_conf = sum(r.get("confidence", 0.0) for r in runs) / len(runs)
-            return {"overall_confidence": avg_conf, "agreement_level": "Low", "overlap_score": 0.0}
-            
-        overlap = len(t1.intersection(t2)) / max(len(t1), len(t2))
-        
-        if overlap > 0.8:
-            agreement = "High"
-        elif overlap > 0.4:
-            agreement = "Medium"
+            return {
+                "overall_confidence": 0.0,
+                "agreement_level": "None",
+                "overlap_score": 0.0,
+                "engine_runs": [],
+                "discrepancies": [],
+            }
+
+        valid_runs = [r for r in runs if r.get("text", "").strip()]
+        if not valid_runs:
+            first_conf = runs[0].get("confidence", 0.0) if runs else 0.0
+            return {
+                "overall_confidence": first_conf,
+                "agreement_level": "Empty / No Text",
+                "overlap_score": 0.0,
+                "engine_runs": runs,
+                "discrepancies": [],
+            }
+
+        if len(valid_runs) == 1:
+            r0 = valid_runs[0]
+            return {
+                "overall_confidence": float(r0.get("confidence", 0.0)),
+                "agreement_level": "Single Engine Run",
+                "overlap_score": 1.0,
+                "engine_runs": runs,
+                "discrepancies": [],
+            }
+
+        # Compare top two runs
+        r1, r2 = valid_runs[0], valid_runs[1]
+        tokens1 = r1.get("text", "").split()
+        tokens2 = r2.get("text", "").split()
+
+        set1 = set(tokens1)
+        set2 = set(tokens2)
+        intersection = set1.intersection(set2)
+        total_unique = max(len(set1), len(set2), 1)
+        overlap = len(intersection) / total_unique
+
+        # Identify lexical discrepancies
+        discrepancies = []
+        for w in list(set1.symmetric_difference(set2))[:10]:
+            discrepancies.append(f"Disagreement token: '{w}'")
+
+        if overlap >= 0.80:
+            agreement = "High Agreement"
+            consensus_conf = float(r1.get("confidence", 0.0))
+        elif overlap >= 0.45:
+            agreement = "Moderate Agreement"
+            consensus_conf = float(r1.get("confidence", 0.0))
         else:
-            agreement = "Low"
-            
-        avg_conf = sum(r.get("confidence", 0.0) for r in runs) / len(runs)
+            agreement = "Discrepancy / Conflicting Results"
+            consensus_conf = min(float(r1.get("confidence", 0.0)), float(r2.get("confidence", 0.0)))
+
         return {
-            "overall_confidence": avg_conf,
+            "overall_confidence": consensus_conf,
             "agreement_level": agreement,
-            "overlap_score": overlap
+            "overlap_score": round(overlap, 3),
+            "engine_runs": runs,
+            "discrepancies": discrepancies,
+            "primary_engine": r1.get("engine", "Unknown"),
+            "secondary_engine": r2.get("engine", "Unknown"),
         }
 
 

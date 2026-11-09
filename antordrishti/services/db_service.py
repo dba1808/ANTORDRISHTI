@@ -12,17 +12,56 @@ from typing import Optional, List, Dict, Any
 
 logger = logging.getLogger("antordrishti")
 
-# Default database location
-_DB_DIR = os.path.join(os.path.expanduser("~"), ".antordrishti")
-_DB_PATH = os.path.join(_DB_DIR, "antordrishti.db")
+def _resolve_db_path() -> str:
+    """Resolve database path, safely falling back to tempdir if user home is restricted."""
+    custom = os.environ.get("ANTORDRISHTI_DB_PATH")
+    if custom:
+        return custom
+    default_dir = os.path.join(os.path.expanduser("~"), ".antordrishti")
+    default_path = os.path.join(default_dir, "antordrishti.db")
+    try:
+        if os.path.exists(default_dir):
+            test_file = os.path.join(default_dir, ".test_perm")
+            with open(test_file, "a") as f:
+                pass
+            try:
+                os.remove(test_file)
+            except Exception:
+                pass
+            return default_path
+        else:
+            os.makedirs(default_dir, exist_ok=True)
+            return default_path
+    except (PermissionError, OSError):
+        pass
+
+    import tempfile
+    fallback_dir = os.path.join(tempfile.gettempdir(), "antordrishti")
+    try:
+        os.makedirs(fallback_dir, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(fallback_dir, "antordrishti.db")
+
+
+_DB_PATH = _resolve_db_path()
 
 
 def _get_connection(db_path: str = _DB_PATH) -> sqlite3.Connection:
     """Get a SQLite connection with row factory."""
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    try:
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        conn = sqlite3.connect(db_path, check_same_thread=False, timeout=5.0)
+    except (sqlite3.OperationalError, PermissionError, OSError):
+        import tempfile
+        db_path = os.path.join(tempfile.gettempdir(), "antordrishti.db")
+        conn = sqlite3.connect(db_path, check_same_thread=False, timeout=5.0)
+
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+    except Exception:
+        pass
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
@@ -104,6 +143,8 @@ class DatabaseService:
                 evidence_id TEXT NOT NULL,
                 case_id TEXT NOT NULL DEFAULT '',
                 page_number INTEGER NOT NULL DEFAULT 1,
+                document_mode TEXT DEFAULT 'printed',
+                page_classification TEXT DEFAULT '',
                 detected_language TEXT DEFAULT '',
                 language_confidence REAL DEFAULT 0,
                 detected_script TEXT DEFAULT '',
@@ -113,6 +154,7 @@ class DatabaseService:
                 extracted_text TEXT DEFAULT '',
                 raw_text TEXT DEFAULT '',
                 normalized_text TEXT DEFAULT '',
+                examiner_edited_text TEXT DEFAULT '',
                 ocr_engine TEXT DEFAULT '',
                 model TEXT DEFAULT '',
                 processing_time REAL DEFAULT 0,
@@ -222,6 +264,9 @@ class DatabaseService:
         self._ensure_column("evidence_items", "page_count", "INTEGER DEFAULT 1")
         self._ensure_column("evidence_items", "width", "INTEGER DEFAULT 0")
         self._ensure_column("evidence_items", "height", "INTEGER DEFAULT 0")
+        self._ensure_column("ocr_results", "document_mode", "TEXT DEFAULT 'printed'")
+        self._ensure_column("ocr_results", "page_classification", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_results", "examiner_edited_text", "TEXT DEFAULT ''")
 
         # Migrate existing case names and titles safely
         try:
@@ -255,6 +300,15 @@ class DatabaseService:
         
         self._ensure_column("ocr_regions", "page_number", "INTEGER DEFAULT 1")
         self._ensure_column("ocr_regions", "region_id", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_regions", "region_type", "TEXT DEFAULT 'text'")
+        self._ensure_column("ocr_regions", "reading_order", "INTEGER DEFAULT 0")
+        self._ensure_column("ocr_regions", "script", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_regions", "language", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_regions", "candidate_languages", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_regions", "language_status", "TEXT DEFAULT 'IDENTIFIED'")
+        self._ensure_column("ocr_regions", "language_confidence", "REAL DEFAULT 0")
+        self._ensure_column("ocr_regions", "model_version", "TEXT DEFAULT ''")
+        self._ensure_column("ocr_regions", "warnings", "TEXT DEFAULT ''")
 
         self._conn.commit()
 
@@ -609,38 +663,63 @@ class DatabaseService:
     # ── OCR and Processing History ───────────────────────────
 
     def save_ocr_result(self, case_id: str, evidence_id: str, result: Any) -> bool:
-        """Persist a complete OCR result, replacing older OCR rows for evidence."""
+        """Persist a complete OCR result, preserving evidence relationships and runs."""
         try:
             now = datetime.now().isoformat()
+            doc_mode = getattr(result, "document_mode", "printed")
+            
+            # Fetch any existing examiner edits so they aren't lost on rerun
+            existing_edits: Dict[int, str] = {}
+            try:
+                rows = self._conn.execute(
+                    "SELECT page_number, examiner_edited_text FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
+                    (case_id, evidence_id)
+                ).fetchall()
+                for r in rows:
+                    if r["examiner_edited_text"]:
+                        existing_edits[int(r["page_number"])] = r["examiner_edited_text"]
+            except Exception:
+                pass
+
             self._conn.execute(
                 "DELETE FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
                 (case_id, evidence_id)
             )
+
             for page in getattr(result, "page_results", []):
                 lang = getattr(page, "language_result", None)
                 script = getattr(page, "script_result", None)
+                page_num = getattr(page, "page_number", 1)
+                edited_text = getattr(page, "examiner_edited_text", "") or existing_edits.get(page_num, "")
+
+                detected_lang = getattr(lang, "language", "") if lang else getattr(result, "overall_language", "")
+                lang_conf = float(getattr(lang, "confidence", 0.0) if lang else getattr(result, "overall_confidence", 0.0))
+
                 cursor = self._conn.execute(
                     """INSERT INTO ocr_results
-                       (evidence_id, case_id, page_number, detected_language,
-                        language_confidence, detected_script, script_confidence,
+                       (evidence_id, case_id, page_number, document_mode, page_classification,
+                        detected_language, language_confidence, detected_script, script_confidence,
                         ocr_confidence, ocr_quality, extracted_text, raw_text,
-                        normalized_text, ocr_engine, model, processing_time,
+                        normalized_text, examiner_edited_text, ocr_engine, model, processing_time,
                         preprocessing_info, integrity_snapshot, examination_started,
                         examination_completed, ocr_provenance, processed_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         evidence_id,
                         case_id,
-                        getattr(page, "page_number", 1),
-                        getattr(lang, "language", "") if lang else "",
-                        float(getattr(lang, "confidence", 0.0) if lang else 0.0),
-                        getattr(script, "script", "") if script else "",
+                        page_num,
+                        getattr(page, "document_mode", doc_mode),
+                        getattr(page, "page_classification", ""),
+                        detected_lang,
+                        lang_conf,
+                        getattr(script, "script", "") if script else getattr(result, "overall_script", ""),
                         float(getattr(script, "confidence", 0.0) if script else 0.0),
                         float(getattr(page, "ocr_confidence", 0.0)),
                         getattr(lang, "ocr_quality", "") if lang else "",
                         getattr(page, "text", ""),
                         getattr(page, "raw_text", ""),
                         getattr(page, "normalized_text", ""),
+                        edited_text,
                         getattr(page, "ocr_engine_used", "") or getattr(result, "ocr_engine_used", ""),
                         getattr(page, "ocr_model_used", ""),
                         float(getattr(result, "processing_time_seconds", 0.0)),
@@ -653,29 +732,205 @@ class DatabaseService:
                     )
                 )
                 result_id = cursor.lastrowid
-                
+
                 for region in getattr(page, "word_regions", []):
+                    box = getattr(region, "box", (0, 0, 0, 0))
+                    cands = getattr(region, "candidate_languages", [])
+                    cands_json = json.dumps(cands) if isinstance(cands, (list, tuple)) else str(cands or "")
+                    warns = getattr(region, "warnings", [])
+                    warns_json = json.dumps(warns) if isinstance(warns, (list, tuple)) else str(warns or "")
                     self._conn.execute(
                         """INSERT INTO ocr_regions
-                           (ocr_result_id, box_x, box_y, box_w, box_h, text, confidence, engine)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (result_id, region.box[0], region.box[1], region.box[2], region.box[3],
-                         region.text, float(region.confidence), region.engine)
+                           (ocr_result_id, page_number, region_id, box_x, box_y, box_w, box_h, text, confidence, engine,
+                            region_type, reading_order, script, language, candidate_languages, language_status, language_confidence, model_version, warnings)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (result_id, getattr(region, "page_number", page.page_number),
+                         getattr(region, "region_id", ""),
+                         box[0], box[1], box[2], box[3],
+                         getattr(region, "text", ""), float(getattr(region, "confidence", 0.0)),
+                         getattr(region, "engine", ""),
+                         getattr(region, "region_type", "text"),
+                         int(getattr(region, "order", 0)),
+                         getattr(region, "script", ""),
+                         getattr(region, "language", ""),
+                         cands_json,
+                         getattr(region, "language_status", "IDENTIFIED"),
+                         float(getattr(region, "language_confidence", 0.0)),
+                         getattr(region, "model_version", ""),
+                         warns_json)
                     )
-                
+
                 for run in getattr(page, "ocr_runs", []):
                     self._conn.execute(
                         """INSERT INTO ocr_runs
-                           (ocr_result_id, engine, language_model, preprocessing_variant,
-                            confidence, text, processing_time, status)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (result_id, run.engine, run.language_model, run.preprocessing_variant,
-                         float(run.confidence), run.text, float(run.processing_time), run.status)
+                           (ocr_result_id, evidence_id, case_id, engine, language_model,
+                            preprocessing_variant, confidence, text, processing_time, status)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (result_id, evidence_id, case_id, run.engine, run.language_model,
+                         run.preprocessing_variant, float(run.confidence), run.text,
+                         float(run.processing_time), run.status)
                     )
+
             self._conn.commit()
             return True
         except Exception as e:
             logger.error(f"Error saving OCR result: {e}")
+            return False
+
+    def get_ocr_results_for_evidence(self, case_id: str, evidence_id: str) -> Optional[Any]:
+        """Reconstitute and return the saved OCRDocumentResult for an evidence item."""
+        try:
+            from models.ocr_models import (
+                OCRDocumentResult, OCRPageResult, WordRegion, OCRRunRecord,
+                LanguageIdentificationResult, ScriptDetectionResult, PreprocessingStep,
+            )
+
+            rows = self._conn.execute(
+                "SELECT * FROM ocr_results WHERE case_id = ? AND evidence_id = ? ORDER BY page_number ASC",
+                (case_id, evidence_id)
+            ).fetchall()
+
+            if not rows:
+                return None
+
+            doc_result = OCRDocumentResult()
+            doc_result.page_results = []
+
+            for row in rows:
+                row_dict = dict(row)
+                result_id = row_dict["id"]
+                page_res = OCRPageResult(page_number=row_dict.get("page_number", 1))
+                page_res.document_mode = row_dict.get("document_mode", "printed")
+                page_res.page_classification = row_dict.get("page_classification", "")
+                page_res.text = row_dict.get("extracted_text", "")
+                page_res.raw_text = row_dict.get("raw_text", "")
+                page_res.normalized_text = row_dict.get("normalized_text", "")
+                page_res.examiner_edited_text = row_dict.get("examiner_edited_text", "")
+                page_res.ocr_confidence = float(row_dict.get("ocr_confidence", 0.0))
+                page_res.ocr_engine_used = row_dict.get("ocr_engine", "")
+                page_res.ocr_model_used = row_dict.get("model", "")
+                page_res.word_count = len(page_res.text.split()) if page_res.text else 0
+                page_res.char_count = len(page_res.text) if page_res.text else 0
+
+                # Reconstitute Language Result
+                lang_res = LanguageIdentificationResult()
+                lang_res.language = row_dict.get("detected_language", "Unknown")
+                lang_res.confidence = float(row_dict.get("language_confidence", 0.0))
+                lang_res.ocr_quality = row_dict.get("ocr_quality", "Unknown")
+                page_res.language_result = lang_res
+
+                # Reconstitute Script Result
+                script_res = ScriptDetectionResult()
+                script_res.script = row_dict.get("detected_script", "Unknown")
+                script_res.confidence = float(row_dict.get("script_confidence", 0.0))
+                page_res.script_result = script_res
+
+                # Reconstitute Provenance and steps
+                try:
+                    page_res.ocr_provenance = json.loads(row_dict.get("ocr_provenance") or "{}")
+                except Exception:
+                    page_res.ocr_provenance = {}
+
+                try:
+                    steps_data = json.loads(row_dict.get("preprocessing_info") or "[]")
+                    page_res.processing_steps = [
+                        PreprocessingStep(name=s.get("name", ""), applied=s.get("applied", False))
+                        for s in steps_data
+                    ]
+                except Exception:
+                    page_res.processing_steps = []
+
+                # Reconstitute word regions
+                region_rows = self._conn.execute(
+                    "SELECT * FROM ocr_regions WHERE ocr_result_id = ? ORDER BY id ASC",
+                    (result_id,)
+                ).fetchall()
+                parsed_regions = []
+                for r in region_rows:
+                    r_dict = dict(r)
+                    cand_list = []
+                    if r_dict.get("candidate_languages"):
+                        try:
+                            cand_list = json.loads(r_dict["candidate_languages"])
+                        except Exception:
+                            cand_list = [r_dict["candidate_languages"]]
+                    warn_list = []
+                    if r_dict.get("warnings"):
+                        try:
+                            warn_list = json.loads(r_dict["warnings"])
+                        except Exception:
+                            warn_list = [r_dict["warnings"]]
+                    parsed_regions.append(WordRegion(
+                        text=r_dict.get("text", ""),
+                        confidence=float(r_dict.get("confidence", 0.0)),
+                        box=(r_dict.get("box_x", 0), r_dict.get("box_y", 0), r_dict.get("box_w", 0), r_dict.get("box_h", 0)),
+                        engine=r_dict.get("engine", ""),
+                        page_number=r_dict.get("page_number", page_res.page_number) or page_res.page_number,
+                        region_id=r_dict.get("region_id", ""),
+                        region_type=r_dict.get("region_type", "text") or "text",
+                        order=r_dict.get("reading_order", 0) or 0,
+                        script=r_dict.get("script", "Unknown") or "Unknown",
+                        language=r_dict.get("language", "Unknown") or "Unknown",
+                        candidate_languages=cand_list,
+                        language_status=r_dict.get("language_status", "IDENTIFIED") or "IDENTIFIED",
+                        language_confidence=float(r_dict.get("language_confidence", 0.0) or 0.0),
+                        model_version=r_dict.get("model_version", "") or "",
+                        warnings=warn_list,
+                    ))
+                page_res.word_regions = parsed_regions
+
+                # Reconstitute runs
+                run_rows = self._conn.execute(
+                    "SELECT * FROM ocr_runs WHERE ocr_result_id = ? ORDER BY id ASC",
+                    (result_id,)
+                ).fetchall()
+                page_res.ocr_runs = [
+                    OCRRunRecord(
+                        engine=r["engine"],
+                        language_model=r["language_model"],
+                        preprocessing_variant=r["preprocessing_variant"],
+                        confidence=float(r["confidence"]),
+                        text=r["text"],
+                        processing_time=float(r["processing_time"]),
+                        status=r["status"]
+                    )
+                    for r in run_rows
+                ]
+
+                doc_result.page_results.append(page_res)
+
+            # Assemble doc-level summary
+            if doc_result.page_results:
+                first = doc_result.page_results[0]
+                doc_result.document_mode = first.document_mode
+                doc_result.ocr_engine_used = first.ocr_engine_used
+                doc_result.overall_language = first.language_result.language if first.language_result else "Unknown"
+                doc_result.overall_confidence = first.ocr_confidence
+                doc_result.total_pages = len(doc_result.page_results)
+                doc_result.total_text = "\n\n--- Page Break ---\n\n".join(
+                    p.text for p in doc_result.page_results if p.text
+                )
+                doc_result.total_words = sum(p.word_count for p in doc_result.page_results)
+                doc_result.total_chars = sum(p.char_count for p in doc_result.page_results)
+
+            return doc_result
+        except Exception as e:
+            logger.error(f"Error retrieving saved OCR result for {evidence_id}: {e}")
+            return None
+
+    def save_examiner_edited_text(self, case_id: str, evidence_id: str, page_number: int, edited_text: str) -> bool:
+        """Save manual text edits made by the examiner, separated from raw OCR."""
+        try:
+            self._conn.execute(
+                """UPDATE ocr_results
+                   SET examiner_edited_text = ?
+                   WHERE case_id = ? AND evidence_id = ? AND page_number = ?""",
+                (edited_text, case_id, evidence_id, page_number)
+            )
+            self._conn.commit()
+            return True
+        except Exception as e:
+            logger.error(f"Error saving examiner edited text: {e}")
             return False
 
     def get_ocr_runs_for_evidence(self, evidence_id: str) -> List[Dict[str, Any]]:
@@ -693,15 +948,24 @@ class DatabaseService:
     def get_ocr_regions_for_run(self, ocr_run_id: int) -> List[Dict[str, Any]]:
         """Retrieve all regions for a specific OCR run."""
         try:
-            # We join through ocr_results for backwards compatibility if needed, 
-            # but ideally ocr_regions would map directly to ocr_runs in the future.
-            # Wait, ocr_regions maps to ocr_results right now. For phase 2 it maps to ocr_result_id.
-            # In the new design, they should ideally be linked to runs, but let's query via result ID for now 
-            # or add a run_id column later. 
-            pass # We will refine this after updating models if necessary.
-        except Exception:
-            pass
-        return []
+            rows = self._conn.execute(
+                "SELECT * FROM ocr_regions WHERE ocr_run_id = ? ORDER BY id ASC",
+                (ocr_run_id,)
+            ).fetchall()
+            if not rows:
+                # Fallback to checking via ocr_result_id if ocr_run_id was linked to result
+                run_row = self._conn.execute(
+                    "SELECT ocr_result_id FROM ocr_runs WHERE id = ?", (ocr_run_id,)
+                ).fetchone()
+                if run_row and run_row["ocr_result_id"]:
+                    rows = self._conn.execute(
+                        "SELECT * FROM ocr_regions WHERE ocr_result_id = ? ORDER BY id ASC",
+                        (run_row["ocr_result_id"],)
+                    ).fetchall()
+            return [dict(row) for row in rows]
+        except Exception as e:
+            logger.error(f"Error fetching regions for OCR run {ocr_run_id}: {e}")
+            return []
 
     def add_processing_history(
         self,

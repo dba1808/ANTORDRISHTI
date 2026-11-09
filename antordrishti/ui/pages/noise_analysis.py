@@ -27,7 +27,7 @@ class NoiseAnalysisPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
         self.setStyleSheet("background-color: #FFFFFF;")
 
         self._current_path = ""
@@ -64,7 +64,7 @@ class NoiseAnalysisPage(QWidget):
         right_panel = QScrollArea()
         right_panel.setWidgetResizable(True)
         right_panel.setFixedWidth(270)
-        right_panel.setFrameShape(QFrame.Shape.NoFrame)
+        right_panel.setFrameShape(QFrame.NoFrame)
         right_panel.setStyleSheet("background-color: #FFFFFF; border-left: 1px solid #E2E8F0;")
 
         ctrl = QWidget()

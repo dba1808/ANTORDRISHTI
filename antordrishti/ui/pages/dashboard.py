@@ -24,27 +24,30 @@ class _QuickActionCard(QPushButton):
     def __init__(self, text: str, icon_name: str, tooltip: str, parent=None):
         super().__init__(parent)
         self.setText(text)
-        self.setIcon(get_icon(icon_name, Brand.GOLD))
-        self.setIconSize(QSize(18, 18))
+        self.setIcon(get_icon(icon_name, "#A77B35"))
+        self.setIconSize(QSize(16, 16))
         self.setToolTip(tooltip)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(38)
-        self.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {Bg.WHITE};
-                border: 1px solid {Border.DEFAULT};
-                border-radius: 6px;
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(36)
+        self.setStyleSheet("""
+            QPushButton {
+                background-color: #FFFFFF;
+                border: 1px solid #D5DCE5;
+                border-radius: 5px;
                 text-align: left;
-                padding: 4px 14px;
-                font-size: 12px;
+                padding: 4px 12px;
+                font-size: 13px;
                 font-weight: 500;
-                color: {Text.PRIMARY};
-            }}
-            QPushButton:hover {{
-                background-color: {Bg.SECONDARY};
-                border-color: {Brand.GOLD};
-                color: {Brand.GOLD};
-            }}
+                color: #202B3C;
+            }
+            QPushButton:hover {
+                background-color: #F8F3E9;
+                border-color: #A77B35;
+                color: #202B3C;
+            }
+            QPushButton:pressed {
+                background-color: #F4F0E7;
+            }
         """)
 
 
@@ -53,23 +56,23 @@ class _InfoCard(QFrame):
 
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"""
-            _InfoCard {{
-                background-color: {Bg.WHITE};
-                border: 1px solid {Border.DEFAULT};
-                border-radius: 8px;
-            }}
+        self.setStyleSheet("""
+            _InfoCard {
+                background-color: #FFFFFF;
+                border: 1px solid #D5DCE5;
+                border-radius: 6px;
+            }
         """)
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(Spacing.LG, Spacing.LG,
-                                        Spacing.LG, Spacing.LG)
-        self._layout.setSpacing(Spacing.SM)
+        self._layout.setContentsMargins(14, 12, 14, 14)
+        self._layout.setSpacing(6)
 
         title_label = QLabel(title.upper())
-        title_label.setStyleSheet(f"""
-            font-size: 10px; font-weight: 700;
-            color: {Text.MUTED};
+        title_label.setStyleSheet("""
+            font-size: 11px; font-weight: 700;
+            color: #64748B;
             letter-spacing: 0.8px;
+            padding-bottom: 2px;
         """)
         self._layout.addWidget(title_label)
 
@@ -79,7 +82,7 @@ class _InfoCard(QFrame):
     def add_content_label(self, text: str, color: Optional[str] = None):
         label = QLabel(text)
         label.setStyleSheet(
-            f"font-size: 12px; color: {color or Text.PRIMARY}; font-weight: 500;"
+            f"font-size: 13px; color: {color or '#202B3C'}; font-weight: 500;"
         )
         label.setWordWrap(True)
         self._layout.addWidget(label)
@@ -102,7 +105,7 @@ class DashboardPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
         self.setStyleSheet("background-color: #FFFFFF;")
 
         scroll = QScrollArea()
@@ -120,7 +123,7 @@ class DashboardPage(QWidget):
         # Header
         header = QLabel("Dashboard")
         header.setStyleSheet(
-            "font-size: 20px; font-weight: 800; color: #0F172A;"
+            "font-size: 19px; font-weight: 800; color: #202B3C;"
         )
         main_layout.addWidget(header)
 
@@ -129,7 +132,7 @@ class DashboardPage(QWidget):
         main_layout.addWidget(quick_import_title)
 
         dual_boxes_layout = QHBoxLayout()
-        dual_boxes_layout.setSpacing(16)
+        dual_boxes_layout.setSpacing(14)
 
         img_card = DocumentTypeCard(
             title="Open Image Document",
@@ -138,7 +141,7 @@ class DashboardPage(QWidget):
             icon_name=Icons.IMAGE_FORENSICS
         )
         img_card.clicked.connect(self.open_image_clicked.emit)
-        dual_boxes_layout.addWidget(img_card)
+        dual_boxes_layout.addWidget(img_card, 1)
 
         pdf_card = DocumentTypeCard(
             title="Open PDF Document",
@@ -147,9 +150,8 @@ class DashboardPage(QWidget):
             icon_name=Icons.DOCUMENT
         )
         pdf_card.clicked.connect(self.open_pdf_clicked.emit)
-        dual_boxes_layout.addWidget(pdf_card)
+        dual_boxes_layout.addWidget(pdf_card, 1)
 
-        dual_boxes_layout.addStretch()
         main_layout.addLayout(dual_boxes_layout)
 
         # Quick Actions
@@ -157,7 +159,7 @@ class DashboardPage(QWidget):
         main_layout.addWidget(qa_label)
 
         qa_grid = QGridLayout()
-        qa_grid.setSpacing(Spacing.SM)
+        qa_grid.setSpacing(10)
 
         quick_actions = [
             ("New Case", Icons.NEW_CASE, "Create a new forensic case",
@@ -185,58 +187,93 @@ class DashboardPage(QWidget):
 
         # Cards row
         cards_layout = QHBoxLayout()
-        cards_layout.setSpacing(Spacing.MD)
+        cards_layout.setSpacing(14)
 
         # Current Case
         self.case_card = _InfoCard("Current Case")
         self._case_name_lbl = self.case_card.add_content_label("No active case")
         self._case_details_lbl = self.case_card.add_content_label(
-            "Create or open a case to begin examination.", Text.MUTED
+            "Create or open a case to begin examination.", "#64748B"
         )
-        cards_layout.addWidget(self.case_card)
+        cards_layout.addWidget(self.case_card, 1)
 
         # Recent Documents (Dynamic)
         self.docs_card = _InfoCard("Recent Documents")
         self._doc_items_layout = QVBoxLayout()
         self._doc_items_layout.setSpacing(6)
-        self.docs_card.add_widget(QWidget())  # placeholder
         self.docs_card._layout.addLayout(self._doc_items_layout)
         self._update_recent_doc_views([])
-        cards_layout.addWidget(self.docs_card)
+        cards_layout.addWidget(self.docs_card, 1)
 
         # Analysis Status
         self.analysis_card = _InfoCard("Analysis Engine Status")
         self._analysis_title_lbl = self.analysis_card.add_content_label("Analysis Engine Active")
         self._analysis_detail_lbl = self.analysis_card.add_content_label(
-            "OpenCV & PyMuPDF ready for processing.", Brand.GOLD
+            "OpenCV & PyMuPDF ready for processing.", "#78350F"
         )
-        cards_layout.addWidget(self.analysis_card)
+        cards_layout.addWidget(self.analysis_card, 1)
 
         main_layout.addLayout(cards_layout)
 
-        # System Status
-        sys_card = _InfoCard("System Forensic Services")
+        # ── System Forensic Services Table ──
+        sec_svc_label = SectionLabel("System Forensic Services")
+        main_layout.addWidget(sec_svc_label)
+
+        sys_table = QFrame()
+        sys_table.setStyleSheet("""
+            QFrame {
+                background-color: #FFFFFF;
+                border: 1px solid #D5DCE5;
+                border-radius: 6px;
+            }
+        """)
+        sys_table_layout = QVBoxLayout(sys_table)
+        sys_table_layout.setContentsMargins(0, 0, 0, 0)
+        sys_table_layout.setSpacing(0)
+
+        # Table Header Row
+        hdr_row = QWidget()
+        hdr_row.setFixedHeight(32)
+        hdr_row.setStyleSheet("background-color: #F5F7FA; border-bottom: 1px solid #D5DCE5;")
+        hdr_layout = QHBoxLayout(hdr_row)
+        hdr_layout.setContentsMargins(16, 0, 16, 0)
+        hdr_svc = QLabel("FORENSIC SERVICE")
+        hdr_svc.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748B; letter-spacing: 0.8px;")
+        hdr_status = QLabel("STATUS")
+        hdr_status.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748B; letter-spacing: 0.8px;")
+        hdr_layout.addWidget(hdr_svc)
+        hdr_layout.addStretch()
+        hdr_layout.addWidget(hdr_status)
+        sys_table_layout.addWidget(hdr_row)
 
         status_items = [
-            ("Application Core", "Ready", Colors.SUCCESS),
-            ("Document & PDF Engine", "PyMuPDF & Pillow Connected", Colors.SUCCESS),
-            ("Image Processing Engine", "OpenCV Connected", Colors.SUCCESS),
-            ("Hash & Integrity Engine", "SHA-256 / MD5 Active", Colors.SUCCESS),
-            ("Error Level Analysis", "Pillow / OpenCV Active", Colors.SUCCESS),
-            ("Noise Pattern Analyzer", "Active", Colors.SUCCESS),
+            ("Application Core", "Ready (Active Workspace)", "#16A34A"),
+            ("Document & PDF Engine", "PyMuPDF & Pillow Connected", "#16A34A"),
+            ("Image Processing Engine", "OpenCV Connected", "#16A34A"),
+            ("Hash & Integrity Engine", "SHA-256 / MD5 Active", "#16A34A"),
+            ("Error Level Analysis", "Pillow / OpenCV Active", "#16A34A"),
+            ("Noise Pattern Analyzer", "Active", "#16A34A"),
         ]
-        for name, status, color in status_items:
-            row = QHBoxLayout()
+        for idx, (name, status, color) in enumerate(status_items):
+            row_widget = QWidget()
+            row_widget.setFixedHeight(36)
+            bottom_border = "border-bottom: 1px solid #E5E9EF;" if idx < len(status_items) - 1 else ""
+            row_widget.setStyleSheet(f"background-color: #FFFFFF; {bottom_border}")
+            r_layout = QHBoxLayout(row_widget)
+            r_layout.setContentsMargins(16, 0, 16, 0)
+            
             n_label = QLabel(name)
-            n_label.setStyleSheet(f"font-size: 11px; color: {Text.PRIMARY}; font-weight: 500;")
+            n_label.setStyleSheet("font-size: 13px; color: #202B3C; font-weight: 500;")
+            
             s_label = QLabel(f"●  {status}")
-            s_label.setStyleSheet(f"font-size: 11px; color: {color}; font-weight: 600;")
-            row.addWidget(n_label)
-            row.addStretch()
-            row.addWidget(s_label)
-            sys_card._layout.addLayout(row)
+            s_label.setStyleSheet(f"font-size: 12px; color: {color}; font-weight: 600;")
+            
+            r_layout.addWidget(n_label)
+            r_layout.addStretch()
+            r_layout.addWidget(s_label)
+            sys_table_layout.addWidget(row_widget)
 
-        main_layout.addWidget(sys_card)
+        main_layout.addWidget(sys_table)
         main_layout.addStretch()
 
         scroll.setWidget(container)
@@ -282,24 +319,24 @@ class DashboardPage(QWidget):
         else:
             for p in paths:
                 btn = QPushButton(f"📄  {os.path.basename(p)}")
-                btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                btn.setCursor(QCursor(Qt.PointingHandCursor))
                 btn.setToolTip(p)
-                btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {Bg.SECONDARY};
-                        border: 1px solid {Border.DEFAULT};
+                btn.setStyleSheet("""
+                    QPushButton {
+                        background: #F5F7FA;
+                        border: 1px solid #D5DCE5;
                         border-radius: 4px;
                         text-align: left;
-                        font-size: 11px;
-                        color: {Text.PRIMARY};
+                        font-size: 12px;
+                        color: #202B3C;
                         font-weight: 500;
-                        padding: 4px 8px;
-                    }}
-                    QPushButton:hover {{
-                        border-color: {Brand.GOLD};
-                        color: {Brand.GOLD};
-                        background: {Bg.WHITE};
-                    }}
+                        padding: 5px 8px;
+                    }
+                    QPushButton:hover {
+                        border-color: #A77B35;
+                        color: #202B3C;
+                        background: #F8F3E9;
+                    }
                 """)
                 btn.clicked.connect(lambda _, path_to_open=p: self.document_selected.emit(path_to_open))
                 self._doc_items_layout.addWidget(btn)

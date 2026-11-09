@@ -52,7 +52,7 @@ class ProcessingStepItem(QWidget):
 
         self._icon = QLabel("○")
         self._icon.setFixedWidth(16)
-        self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon.setAlignment(Qt.AlignCenter)
         self._icon.setStyleSheet("font-size: 12px; color: #94A3B8;")
 
         self._label = QLabel(label)
@@ -143,7 +143,7 @@ class LanguageResultCard(QFrame):
 
         # Separator
         sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setFrameShape(QFrame.HLine)
         sep.setStyleSheet("background-color: #F1F5F9; max-height: 1px;")
         layout.addWidget(sep)
 
@@ -322,80 +322,129 @@ class OCRPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── Title Bar / Action Bar ────────────────────────────────────
-        title_bar = QWidget()
-        title_bar.setFixedHeight(50)
-        title_bar.setStyleSheet(f"""
-            background-color: {Colors.PANEL};
-            border-bottom: 1px solid {Colors.BORDER_LIGHT};
+        # ── Row 1: Primary Action & Status Toolbar ────────────────────
+        row1_bar = QWidget()
+        row1_bar.setFixedHeight(50)
+        row1_bar.setStyleSheet("""
+            background-color: #FFFFFF;
+            border-bottom: 1px solid #D5DCE5;
         """)
-        tb_layout = QHBoxLayout(title_bar)
-        tb_layout.setContentsMargins(Spacing.MD, 8, Spacing.MD, 8)
-        tb_layout.setSpacing(12)
+        r1_layout = QHBoxLayout(row1_bar)
+        r1_layout.setContentsMargins(18, 8, 18, 8)
+        r1_layout.setSpacing(10)
 
-        title = QLabel("OCR & Language Identification")
-        title.setProperty("heading", True)
-        title.setStyleSheet("font-size: 13px; font-weight: 700; color: #0F172A; margin-right: 20px;")
-        tb_layout.addWidget(title)
+        title = QLabel("OCR & LANGUAGE")
+        title.setStyleSheet(
+            "font-size: 16px; font-weight: 800; color: #202B3C; "
+            "letter-spacing: 0.8px; margin-right: 14px;"
+        )
+        r1_layout.addWidget(title)
 
-        # Action Buttons
+        # Primary action
         self._btn_run = ActionButton("▶  RUN OCR", primary=True)
-        self._btn_run.setFixedHeight(28)
-        self._btn_run.setFixedWidth(120)
+        self._btn_run.setFixedHeight(34)
+        self._btn_run.setMinimumWidth(125)
         self._btn_run.clicked.connect(self._on_run_ocr)
-        tb_layout.addWidget(self._btn_run)
+        r1_layout.addWidget(self._btn_run)
 
+        # Secondary actions
         self._btn_clear = ActionButton("RESET")
-        self._btn_clear.setFixedHeight(28)
+        self._btn_clear.setFixedHeight(30)
         self._btn_clear.clicked.connect(self._on_clear)
-        tb_layout.addWidget(self._btn_clear)
+        r1_layout.addWidget(self._btn_clear)
 
         self._btn_copy = ActionButton("COPY")
-        self._btn_copy.setFixedHeight(28)
+        self._btn_copy.setFixedHeight(30)
         self._btn_copy.clicked.connect(self._on_copy_text)
-        tb_layout.addWidget(self._btn_copy)
+        r1_layout.addWidget(self._btn_copy)
 
         self._btn_export_txt = ActionButton("SAVE")
-        self._btn_export_txt.setFixedHeight(28)
+        self._btn_export_txt.setFixedHeight(30)
         self._btn_export_txt.clicked.connect(self._on_export_text)
-        tb_layout.addWidget(self._btn_export_txt)
+        r1_layout.addWidget(self._btn_export_txt)
 
         self._btn_export_report = ActionButton("REPORT")
-        self._btn_export_report.setFixedHeight(28)
+        self._btn_export_report.setFixedHeight(30)
         self._btn_export_report.clicked.connect(self._on_export_report)
-        tb_layout.addWidget(self._btn_export_report)
+        r1_layout.addWidget(self._btn_export_report)
 
-        tb_layout.addStretch()
+        r1_layout.addStretch()
 
-        # Engine selection
-        engine_label = QLabel("Engine:")
-        engine_label.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 600;")
-        tb_layout.addWidget(engine_label)
+        # Right side: Single consolidated model status indicator
+        status_container = QWidget()
+        s_layout = QHBoxLayout(status_container)
+        s_layout.setContentsMargins(0, 0, 0, 0)
+        s_layout.setSpacing(8)
 
-        self._engine_selector = QComboBox()
-        self._engine_selector.addItems(["Automatic", "PaddleOCR", "Tesseract"])
-        self._engine_selector.setStyleSheet(
-            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 2px 8px; font-size: 11px; height: 24px; }"
-        )
-        tb_layout.addWidget(self._engine_selector)
+        self._model_status_dot = QLabel("●")
+        self._model_status_dot.setStyleSheet("font-size: 11px; color: #16A34A;")
+        s_layout.addWidget(self._model_status_dot)
 
-        self._engine_status = QLabel("")
-        self._engine_status.setStyleSheet("font-size: 10px; color: #64748B; font-weight: 500;")
-        tb_layout.addWidget(self._engine_status)
+        self._engine_status = QLabel("IndicOCR: Checking...")
+        self._engine_status.setStyleSheet("font-size: 13px; color: #64748B; font-weight: 600;")
+        s_layout.addWidget(self._engine_status)
 
-        layout.addWidget(title_bar)
-
-        # ── Main Splitter ────────────────────────────────
-        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.main_splitter.setStyleSheet("QSplitter::handle { background-color: #E2E8F0; height: 1px; }")
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setStyleSheet("""
-            QSplitter::handle {
-                background-color: #E2E8F0;
-                width: 1px;
+        self._btn_setup_indic = QPushButton("⚙ Setup")
+        self._btn_setup_indic.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_setup_indic.setStyleSheet("""
+            QPushButton {
+                font-size: 11px;
+                font-weight: 600;
+                color: #202B3C;
+                background-color: #F5F7FA;
+                border: 1px solid #D5DCE5;
+                border-radius: 4px;
+                padding: 4px 10px;
+            }
+            QPushButton:hover {
+                background-color: #F8F3E9;
+                border-color: #A77B35;
+                color: #202B3C;
             }
         """)
+        self._btn_setup_indic.clicked.connect(self._open_indic_setup_dialog)
+        s_layout.addWidget(self._btn_setup_indic)
+
+        r1_layout.addWidget(status_container)
+        layout.addWidget(row1_bar)
+
+        # Pre-instantiate advanced selectors (displayed in right-hand panel)
+        self._mode_selector = QComboBox()
+        self._mode_selector.addItems(["Printed Document OCR", "Handwriting Analysis"])
+        self._mode_selector.setStyleSheet(
+            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+        )
+
+        self._engine_selector = QComboBox()
+        self._engine_selector.addItems(["Automatic (Multi-Engine Consensus)", "Tesseract OCR"])
+        self._engine_selector.setStyleSheet(
+            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+        )
+
+        self._language_selector = QComboBox()
+        self._language_selector.addItem("Auto-Detect Language")
+        all_langs = [
+            "Assamese", "Bengali", "Bodo", "Dogri", "English", "Gujarati", "Hindi",
+            "Kannada", "Kashmiri", "Konkani", "Maithili", "Malayalam", "Manipuri",
+            "Marathi", "Nepali", "Odia", "Punjabi", "Sanskrit", "Santali",
+            "Sindhi", "Tamil", "Telugu", "Urdu"
+        ]
+        self._language_selector.addItems(all_langs)
+        self._language_selector.setStyleSheet(
+            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+        )
+        self._language_selector.currentIndexChanged.connect(self._on_language_selector_changed)
+
+        self._class_badge = QLabel("Document: —")
+
+        # ── Main Splitter (Vertical: Workspace vs Extracted Text) ──
+        self.main_splitter = QSplitter(Qt.Vertical)
+        self.main_splitter.setHandleWidth(6)
+        self.main_splitter.setChildrenCollapsible(False)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(6)
+        splitter.setChildrenCollapsible(False)
 
         # ════════════════════════════════════════════════════
         # LEFT PANEL: Document Preview
@@ -406,51 +455,50 @@ class OCRPage(QWidget):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(0)
 
-        # Preview toggle bar
-        toggle_bar = QWidget()
-        toggle_bar.setFixedHeight(34)
-        toggle_bar.setStyleSheet(
-            "background-color: #FFFFFF; border-bottom: 1px solid #E2E8F0;"
+        # ── Row 2: Document View Controls & Automatic Detection ─────
+        row2_bar = QWidget()
+        row2_bar.setFixedHeight(42)
+        row2_bar.setStyleSheet(
+            "background-color: #F8FAFC; border-bottom: 1px solid #E2E8F0;"
         )
-        toggle_layout = QHBoxLayout(toggle_bar)
-        toggle_layout.setContentsMargins(10, 0, 10, 0)
-        toggle_layout.setSpacing(6)
+        r2_layout = QHBoxLayout(row2_bar)
+        r2_layout.setContentsMargins(14, 4, 14, 4)
+        r2_layout.setSpacing(8)
 
         self._btn_original = QPushButton("Original")
         self._btn_original.setCheckable(True)
         self._btn_original.setChecked(True)
-        self._btn_original.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._btn_original.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn_enhanced = QPushButton("OCR Enhanced")
         self._btn_enhanced.setCheckable(True)
-        self._btn_enhanced.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._btn_enhanced.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn_regions = QPushButton("OCR Regions")
         self._btn_regions.setCheckable(True)
-        self._btn_regions.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        
+        self._btn_regions.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn_split = QPushButton("Split View")
         self._btn_split.setCheckable(True)
-        self._btn_split.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._btn_split.setCursor(QCursor(Qt.PointingHandCursor))
 
         for btn in (self._btn_original, self._btn_enhanced, self._btn_regions, self._btn_split):
-            btn.setFixedHeight(24)
+            btn.setFixedHeight(28)
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
-                    border: 1px solid #CBD5E1;
-                    border-radius: 4px;
-                    padding: 0 10px;
-                    font-size: 11px;
+                    border: 1px solid #D5DCE5;
+                    border-radius: 5px;
+                    padding: 0 14px;
+                    font-size: 13px;
                     font-weight: 500;
-                    color: #475569;
+                    color: #202B3C;
                 }
                 QPushButton:hover {
-                    background-color: #F8FAFC;
-                    color: #0F172A;
+                    background-color: #F5F7FA;
+                    color: #202B3C;
                 }
                 QPushButton:checked {
-                    background-color: #FAF4E6;
-                    border-color: #B08D3A;
-                    color: #785F23;
+                    background-color: #F4F0E7;
+                    border: 1.5px solid #A77B35;
+                    color: #202B3C;
                     font-weight: 600;
                 }
             """)
@@ -460,30 +508,33 @@ class OCRPage(QWidget):
         self._btn_regions.clicked.connect(lambda: self._toggle_preview("regions"))
         self._btn_split.clicked.connect(lambda: self._toggle_preview("split"))
 
-        toggle_layout.addWidget(self._btn_original)
-        toggle_layout.addWidget(self._btn_enhanced)
-        toggle_layout.addWidget(self._btn_regions)
-        toggle_layout.addWidget(self._btn_split)
+        r2_layout.addWidget(self._btn_original)
+        r2_layout.addWidget(self._btn_enhanced)
+        r2_layout.addWidget(self._btn_regions)
+        r2_layout.addWidget(self._btn_split)
 
-        # Compact confidence legend
-        legend = QLabel("<span style='color:#16A34A;'>● High</span>  <span style='color:#D97706;'>● Med</span>  <span style='color:#DC2626;'>● Low</span>")
-        legend.setTextFormat(Qt.TextFormat.RichText)
-        legend.setStyleSheet("font-size: 10px; padding-left: 6px;")
-        toggle_layout.addWidget(legend)
+        # Thin vertical divider
+        v_sep = QFrame()
+        v_sep.setFrameShape(QFrame.VLine)
+        v_sep.setStyleSheet("background-color: #E5E9EF; max-width: 1px; margin: 4px 6px;")
+        r2_layout.addWidget(v_sep)
 
-        toggle_layout.addStretch()
+        # Automatic Detection Info Provenance
+        self._detection_info_label = QLabel("Detection: Automatic multi-script identification active")
+        self._detection_info_label.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 500;")
+        r2_layout.addWidget(self._detection_info_label)
+
+        r2_layout.addStretch()
 
         # File info label
         self._file_info = QLabel("")
-        self._file_info.setStyleSheet(
-            "font-size: 10px; color: #94A3B8; font-weight: 500;"
-        )
-        toggle_layout.addWidget(self._file_info)
+        self._file_info.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 500;")
+        r2_layout.addWidget(self._file_info)
 
-        left_layout.addWidget(toggle_bar)
+        left_layout.addWidget(row2_bar)
 
         # Image preview area
-        self._preview_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._preview_splitter = QSplitter(Qt.Horizontal)
         self._preview_view = SingleGraphicsView()
         self._preview_view.setMinimumSize(300, 200)
         
@@ -498,7 +549,7 @@ class OCRPage(QWidget):
 
         # Drop zone hint
         drop_hint = QLabel("Drag & drop an image or PDF here, or use Run OCR →")
-        drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        drop_hint.setAlignment(Qt.AlignCenter)
         drop_hint.setStyleSheet(
             "font-size: 10px; color: #94A3B8; padding: 4px; "
             "background-color: #F8FAFC; border-top: 1px solid #E2E8F0;"
@@ -513,15 +564,15 @@ class OCRPage(QWidget):
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            Qt.ScrollBarAlwaysOff
         )
         right_scroll.setStyleSheet("""
             QScrollArea { background-color: #FAFBFC; border: none; }
         """)
 
         right_panel = QWidget()
-        right_panel.setMinimumWidth(320)
-        right_panel.setMaximumWidth(380)
+        right_panel.setMinimumWidth(280)
+        right_panel.setMaximumWidth(750)
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(
             Spacing.MD, Spacing.MD, Spacing.MD, Spacing.MD
@@ -532,16 +583,51 @@ class OCRPage(QWidget):
         self._result_card = LanguageResultCard()
         right_layout.addWidget(self._result_card)
 
+        # ── Advanced Engine & Manual Language Override ───
+        self._adv_section = CollapsibleSection("Advanced Engine & Language Settings")
+        self._adv_section._toggle()  # Start collapsed by default
+
+        adv_box = QWidget()
+        adv_layout = QVBoxLayout(adv_box)
+        adv_layout.setContentsMargins(0, 4, 0, 4)
+        adv_layout.setSpacing(8)
+
+        m_row = QHBoxLayout()
+        m_lbl = QLabel("Mode:")
+        m_lbl.setStyleSheet("font-size: 12px; color: #475569; font-weight: 600; min-width: 90px;")
+        m_row.addWidget(m_lbl)
+        m_row.addWidget(self._mode_selector)
+        adv_layout.addLayout(m_row)
+
+        e_row = QHBoxLayout()
+        e_lbl = QLabel("Engine:")
+        e_lbl.setStyleSheet("font-size: 12px; color: #475569; font-weight: 600; min-width: 90px;")
+        e_row.addWidget(e_lbl)
+        e_row.addWidget(self._engine_selector)
+        adv_layout.addLayout(e_row)
+
+        l_row = QHBoxLayout()
+        l_lbl = QLabel("Language:")
+        l_lbl.setStyleSheet("font-size: 12px; color: #475569; font-weight: 600; min-width: 90px;")
+        l_row.addWidget(l_lbl)
+        l_row.addWidget(self._language_selector)
+        adv_layout.addLayout(l_row)
+
+        self._adv_section.add_widget(adv_box)
+        right_layout.addWidget(self._adv_section)
+
         # ── Region Information (Requirement 16) ──────────
         self._region_section = CollapsibleSection("Region Information")
         self._reg_id = InfoRow("Region ID", "—")
-        self._reg_text = InfoRow("Text", "—")
+        self._reg_script = InfoRow("Script", "—")
+        self._reg_lang = InfoRow("Language", "—")
+        self._reg_status = InfoRow("Status", "—")
         self._reg_conf = InfoRow("Confidence", "—")
         self._reg_engine = InfoRow("Engine", "—")
-        self._reg_lang = InfoRow("Language", "—")
+        self._reg_text = InfoRow("Text", "—")
         self._reg_page = InfoRow("Page", "—")
         self._reg_box = InfoRow("Bounding Box", "—")
-        for w in [self._reg_id, self._reg_text, self._reg_conf, self._reg_engine, self._reg_lang, self._reg_page, self._reg_box]:
+        for w in [self._reg_id, self._reg_script, self._reg_lang, self._reg_status, self._reg_conf, self._reg_engine, self._reg_text, self._reg_page, self._reg_box]:
             self._region_section.add_widget(w)
         right_layout.addWidget(self._region_section)
 
@@ -688,6 +774,7 @@ class OCRPage(QWidget):
         # Splitter proportions
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
+        splitter.setSizes([620, 360])
         self.main_splitter.addWidget(splitter)
 
         # ── Bottom Panel (Extracted Text) ────────────────
@@ -700,19 +787,41 @@ class OCRPage(QWidget):
         self._text_tabs = QTabWidget()
         self._text_tabs.setStyleSheet(f"QTabWidget::pane {{ border: 1px solid {Border.DEFAULT}; background-color: {Bg.WHITE}; border-radius: 4px; }}")
         
-        # 1. RAW / NORMALIZED
+        # 1. Extracted Text Subtabs
         text_widget = QWidget()
         text_layout = QVBoxLayout(text_widget)
-        text_layout.setContentsMargins(0,0,0,0)
-        self._raw_text_edit = QPlainTextEdit()
-        self._raw_text_edit.setPlaceholderText("Raw OCR engine output...")
-        self._raw_text_edit.setReadOnly(True)
+        text_layout.setContentsMargins(0, 0, 0, 0)
+
         self._norm_text_edit = QPlainTextEdit()
-        self._norm_text_edit.setPlaceholderText("Normalized OCR output...")
+        self._norm_text_edit.setPlaceholderText("Normalized OCR output (Unicode NFC)...")
         self._norm_text_edit.setReadOnly(True)
+
+        self._raw_text_edit = QPlainTextEdit()
+        self._raw_text_edit.setPlaceholderText("Raw untouched OCR engine output...")
+        self._raw_text_edit.setReadOnly(True)
+
+        # Examiner correction subtab
+        edit_container = QWidget()
+        edit_layout = QVBoxLayout(edit_container)
+        edit_layout.setContentsMargins(4, 4, 4, 4)
+        edit_layout.setSpacing(6)
+
+        self._examiner_edit = QPlainTextEdit()
+        self._examiner_edit.setPlaceholderText("Enter manual examiner corrections here (separate from raw OCR evidence)...")
+
+        edit_btn_row = QHBoxLayout()
+        self._btn_save_edits = ActionButton("💾  SAVE EXAMINER CORRECTIONS")
+        self._btn_save_edits.setFixedHeight(26)
+        self._btn_save_edits.clicked.connect(self._on_save_examiner_edits)
+        edit_btn_row.addWidget(self._btn_save_edits)
+        edit_btn_row.addStretch()
+        edit_layout.addWidget(self._examiner_edit)
+        edit_layout.addLayout(edit_btn_row)
+
         text_subtabs = QTabWidget()
+        text_subtabs.addTab(self._norm_text_edit, "NORMALIZED (NFC)")
         text_subtabs.addTab(self._raw_text_edit, "RAW OCR")
-        text_subtabs.addTab(self._norm_text_edit, "NORMALIZED")
+        text_subtabs.addTab(edit_container, "EXAMINER CORRECTIONS")
         text_layout.addWidget(text_subtabs)
         self._text_tabs.addTab(text_widget, "Extracted Text")
         
@@ -727,14 +836,51 @@ class OCRPage(QWidget):
         self._trace_widget.setReadOnly(True)
         self._trace_widget.setPlaceholderText("Processing timeline...")
         self._text_tabs.addTab(self._trace_widget, "Forensic OCR Trace")
-        
-        # 4. Review Queue
+
+        # 4. Model & Engine Catalog
+        catalog_widget = QWidget()
+        catalog_layout = QVBoxLayout(catalog_widget)
+        catalog_layout.setContentsMargins(6, 6, 6, 6)
+        catalog_layout.setSpacing(6)
+
+        cat_header_row = QHBoxLayout()
+        cat_title = QLabel("Forensic Model & Engine Integrity Catalog")
+        cat_title.setStyleSheet("font-size: 11px; font-weight: 700; color: #475569;")
+        cat_header_row.addWidget(cat_title)
+        cat_header_row.addStretch()
+
+        self._btn_cat_setup_indic = QPushButton("⚙ Setup / Verify IndicOCR Model")
+        self._btn_cat_setup_indic.setStyleSheet(
+            "QPushButton { font-size: 11px; font-weight: 600; color: #2563EB; background-color: #EFF6FF; "
+            "border: 1px solid #BFDBFE; border-radius: 4px; padding: 3px 10px; } "
+            "QPushButton:hover { background-color: #DBEAFE; }"
+        )
+        self._btn_cat_setup_indic.clicked.connect(self._open_indic_setup_dialog)
+        cat_header_row.addWidget(self._btn_cat_setup_indic)
+        catalog_layout.addLayout(cat_header_row)
+
         from PyQt5.QtWidgets import QTableWidget
+        self._model_catalog_table = QTableWidget(0, 7)
+        self._model_catalog_table.setHorizontalHeaderLabels([
+            "Model / Package", "Engine", "Status", "Version", "Languages", "Offline Ready", "Memory"
+        ])
+        self._model_catalog_table.verticalHeader().setVisible(False)
+        self._model_catalog_table.setStyleSheet("QTableWidget { border: 1px solid #E2E8F0; font-size: 11px; } QHeaderView::section { background-color: #F8FAFC; border: none; font-size: 10px; font-weight: bold; color: #64748B; }")
+        self._model_catalog_table.itemDoubleClicked.connect(lambda item: self._open_indic_setup_dialog())
+        catalog_layout.addWidget(self._model_catalog_table, 1)
+
+        self._model_catalog_notes = QLabel("Double-click any candidate model row to inspect verification details or launch setup.")
+        self._model_catalog_notes.setStyleSheet("font-size: 10px; color: #64748B; font-style: italic;")
+        catalog_layout.addWidget(self._model_catalog_notes)
+
+        self._text_tabs.addTab(catalog_widget, "Model & Engine Catalog")
+        
+        # 5. Review Queue
         self._review_queue_table = QTableWidget(0, 3)
         self._review_queue_table.setHorizontalHeaderLabels(["Region ID", "Reason", "Status"])
         self._text_tabs.addTab(self._review_queue_table, "Review Queue")
         
-        # 5. Preprocessing Comparison
+        # 6. Preprocessing Comparison
         self._prep_compare_table = QTableWidget(0, 5)
         self._prep_compare_table.setHorizontalHeaderLabels(["Region", "ORIGINAL", "CLAHE", "UPSCALE", "STABILITY"])
         self._text_tabs.addTab(self._prep_compare_table, "Preprocessing Comparison")
@@ -760,8 +906,9 @@ class OCRPage(QWidget):
         # Enable drag and drop
         self.setAcceptDrops(True)
 
-        # Initialize engine status
+        # Initialize engine status and model catalog
         self._update_engine_status()
+        self._populate_model_catalog()
 
     # ═══════════════════════════════════════════════════════════
     # PUBLIC API
@@ -782,12 +929,39 @@ class OCRPage(QWidget):
         # Load preview image
         self._load_preview(file_path)
 
+        # Update classification badge and detection info
+        from services.file_service import is_supported_pdf
+        if is_supported_pdf(file_path):
+            from services.document_service import classify_pdf_page
+            info = classify_pdf_page(file_path, 0)
+            ptype = info.get("page_type", "Scanned PDF")
+            self._class_badge.setText(f"Type: {ptype}")
+            self._detection_info_label.setText(f"Document: {ptype}  |  Script & Language: Automatic detection on OCR run")
+        else:
+            self._class_badge.setText("Type: Image Document")
+            self._detection_info_label.setText("Document: Image Evidence  |  Script & Language: Automatic detection on OCR run")
+
         # Update hash
         from services.hash_service import calculate_hashes
         sha256, _ = calculate_hashes(file_path)
         if sha256:
             # Show truncated hash for display
             display_hash = f"{sha256[:16]}...{sha256[-8:]}"
+            self._hash_row.set_value(display_hash)
+            self._hash_row.setToolTip(sha256)
+
+        # Check for and restore previously saved OCR results
+        try:
+            from services.db_service import get_db
+            from services.app_state import get_app_state
+            ctx = get_app_state().context
+            if ctx and ctx.case and ctx.evidence:
+                db = get_db()
+                saved_res = db.get_ocr_results_for_evidence(ctx.case.case_id, ctx.evidence.evidence_id)
+                if saved_res and getattr(saved_res, "page_results", None):
+                    self._on_ocr_finished(saved_res)
+        except Exception as e:
+            logger.debug(f"Could not restore prior OCR results: {e}")
             self._hash_row.set_value(display_hash)
             self._hash_row.setToolTip(sha256)
 
@@ -950,11 +1124,25 @@ class OCRPage(QWidget):
                 text = getattr(region, "text", "")
                 conf = getattr(region, "confidence", 0.0)
                 engine = getattr(region, "engine", pr.ocr_engine_used)
+                reg_script = getattr(region, "script", "Unknown")
+                reg_lang = getattr(region, "language", "Unknown")
+                reg_status = getattr(region, "language_status", "IDENTIFIED")
+                reg_cands = getattr(region, "candidate_languages", [])
+                reg_order = getattr(region, "order", idx + 1)
+                reg_id = getattr(region, "region_id", "") or f"R-{page_idx+1}-{idx+1:03d}"
+                reg_model_ver = getattr(region, "model_version", "")
             elif isinstance(region, dict):
                 box = region.get("box", ())
                 text = region.get("text", "")
                 conf = region.get("confidence", 0.0)
                 engine = region.get("engine", pr.ocr_engine_used)
+                reg_script = region.get("script", "Unknown")
+                reg_lang = region.get("language", "Unknown")
+                reg_status = region.get("language_status", "IDENTIFIED")
+                reg_cands = region.get("candidate_languages", [])
+                reg_order = region.get("order", idx + 1)
+                reg_id = region.get("region_id", f"R-{page_idx+1}-{idx+1:03d}")
+                reg_model_ver = region.get("model_version", "")
             else:
                 continue
 
@@ -969,26 +1157,51 @@ class OCRPage(QWidget):
 
             if rect and rect.isValid() and rect.width() > 0 and rect.height() > 0:
                 data = {
-                    "id": f"R-{page_idx+1}-{idx+1:03d}",
+                    "id": reg_id,
+                    "order": reg_order,
                     "text": text,
                     "confidence": conf,
                     "engine": engine,
+                    "script": reg_script,
+                    "language": reg_lang,
+                    "language_status": reg_status,
+                    "candidate_languages": reg_cands,
+                    "model_version": reg_model_ver,
                     "box": f"X:{int(rect.x())} Y:{int(rect.y())} W:{int(rect.width())} H:{int(rect.height())}",
                     "page": page_idx + 1
                 }
                 rect_item = ClickableRegion(rect, data, self._on_region_clicked)
                 rect_item.setPen(pen)
                 
-                # Confidence Heatmap Color
-                if conf >= 0.80:
-                    fill_color = QColor(46, 125, 50, 40) # Green
-                elif conf >= 0.50:
-                    fill_color = QColor(245, 124, 0, 40) # Orange/Yellow
+                # Confidence Heatmap Color (properly normalized 0-100%)
+                norm_conf = conf if conf <= 1.0 else conf / 100.0
+                if norm_conf >= 0.85:
+                    fill_color = QColor(22, 163, 74, 50)   # Green
+                    pen_color = QColor(22, 163, 74, 220)
+                elif norm_conf >= 0.60:
+                    fill_color = QColor(217, 119, 6, 50)   # Amber
+                    pen_color = QColor(217, 119, 6, 220)
                 else:
-                    fill_color = QColor(198, 40, 40, 40) # Red
+                    fill_color = QColor(220, 38, 38, 50)   # Red
+                    pen_color = QColor(220, 38, 38, 220)
+
+                region_pen = QPen(pen_color)
+                region_pen.setWidth(2)
+                rect_item.setPen(region_pen)
                 rect_item.setBrush(QBrush(fill_color))
-                
-                rect_item.setToolTip(f"Text: {text}\nConfidence: {conf:.1%}")
+
+                tooltip_lines = [
+                    f"Region: {reg_id} (#{reg_order})",
+                    f"Text: {text}",
+                    f"Script: {reg_script} | Lang: {reg_lang}",
+                    f"Confidence: {norm_conf * 100.0:.1f}%",
+                    f"Engine: {engine}",
+                ]
+                if reg_status != "IDENTIFIED":
+                    tooltip_lines.append(f"Status: {reg_status}")
+                if reg_cands:
+                    tooltip_lines.append(f"Candidates: {', '.join(reg_cands[:3])}")
+                rect_item.setToolTip("\n".join(tooltip_lines))
                 scene.addItem(rect_item)
 
     def _on_region_clicked(self, data: dict):
@@ -996,21 +1209,42 @@ class OCRPage(QWidget):
         from datetime import datetime
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         
+        conf_val = float(data.get('confidence', 0.0))
+        conf_pct = conf_val if conf_val > 1.0 else conf_val * 100.0
+
+        # Update Region Information sidebar card
+        self._reg_id.set_value(data.get("id", "—"))
+        self._reg_script.set_value(data.get("script", "—"))
+        self._reg_lang.set_value(data.get("language", "—"))
+        self._reg_status.set_value(data.get("language_status", "IDENTIFIED"))
+        self._reg_conf.set_value(f"{conf_pct:.1f}%")
+        self._reg_engine.set_value(data.get("engine", "—"))
+        self._reg_text.set_value(data.get("text", "—")[:40])
+        self._reg_page.set_value(str(data.get("page", "—")))
+        self._reg_box.set_value(data.get("box", "—"))
+        self._region_section.expand()
+
         details = (
-            f"=== OCR EXAMINATION RECORD ===\n\n"
-            f"Region ID:   {data['id']}\n"
-            f"Page:        {data['page']}\n"
-            f"Coordinates: {data['box']}\n"
-            f"Timestamp:   {now_str}\n\n"
-            f"=== RECOGNITION ===\n\n"
-            f"Text:        {data['text']}\n"
-            f"Confidence:  {data['confidence']:.1%}\n"
-            f"Engine:      {data['engine']}\n\n"
-            f"=== PROCESSING ===\n\n"
+            f"=== OCR REGION FORENSIC RECORD ===\n\n"
+            f"Region ID:       {data.get('id', '')}\n"
+            f"Reading Order:   #{data.get('order', 1)}\n"
+            f"Page Number:     {data.get('page', 1)}\n"
+            f"Coordinates:     {data.get('box', '')}\n"
+            f"Timestamp:       {now_str}\n\n"
+            f"=== SCRIPT & LANGUAGE ANALYSIS ===\n\n"
+            f"Detected Script: {data.get('script', 'Unknown')}\n"
+            f"Language Status: {data.get('language_status', 'IDENTIFIED')}\n"
+            f"Language:        {data.get('language', 'Unknown')}\n"
+            f"Candidates:      {', '.join(data.get('candidate_languages', [])) or 'None'}\n\n"
+            f"=== ENGINE RECOGNITION ===\n\n"
+            f"Engine Used:     {data.get('engine', 'Unknown')}\n"
+            f"Model Version:   {data.get('model_version', 'N/A') or 'N/A'}\n"
+            f"Confidence:      {conf_pct:.1f}%\n"
+            f"Text Content:    {data.get('text', '')}\n"
         )
         if self._current_result and self._current_result.page_results:
-            pr = self._current_result.page_results[max(0, data['page']-1)]
-            details += f"Language:    {pr.ocr_model_used}\n"
+            pr = self._current_result.page_results[max(0, data.get('page', 1)-1)]
+            details += f"\n=== PAGE PROVENANCE ===\nClassification:  {pr.page_classification}\nOverall Engine:  {pr.ocr_engine_used}\n"
             
         self._exam_record_widget.setPlainText(details)
         self._text_tabs.setCurrentWidget(self._exam_record_widget)
@@ -1018,6 +1252,18 @@ class OCRPage(QWidget):
     # ═══════════════════════════════════════════════════════════
     # OCR EXECUTION
     # ═══════════════════════════════════════════════════════════
+
+    def _on_language_selector_changed(self):
+        """Update status message when examiner selects a language."""
+        choice = self._language_selector.currentText().strip()
+        from engines.tesseract_engine import FALLBACK_INDIAN_LANGUAGES
+        if choice in FALLBACK_INDIAN_LANGUAGES:
+            fb = FALLBACK_INDIAN_LANGUAGES[choice]
+            self._engine_status.setText(f"⚠ Shared-script fallback: {fb['script']} script model (vocabulary not modeled)")
+            self._engine_status.setStyleSheet("font-size: 10px; color: #D97706; font-weight: 600; margin-left: 4px;")
+        else:
+            self._engine_status.setText("")
+            self._engine_status.setStyleSheet("font-size: 10px; color: #64748B; font-weight: 500; margin-left: 4px;")
 
     def _on_run_ocr(self):
         """Start the OCR processing pipeline."""
@@ -1044,9 +1290,28 @@ class OCRPage(QWidget):
         # Create and start worker
         from services.ocr_service import OCRWorker
         engine_choice = self._engine_selector.currentText()
-        if engine_choice == "Automatic":
+        if "Automatic" in engine_choice:
             engine_choice = ""
-        self._worker = OCRWorker(self._current_file, engine_name=engine_choice)
+        elif "Indic" in engine_choice:
+            engine_choice = "IndicOCR"
+        elif "Paddle" in engine_choice:
+            engine_choice = "PaddleOCR"
+        elif "Tesseract" in engine_choice:
+            engine_choice = "Tesseract OCR"
+
+        mode_text = self._mode_selector.currentText().lower()
+        mode_choice = "handwritten" if "handwriting" in mode_text else "printed"
+
+        lang_choice = self._language_selector.currentText()
+        if lang_choice == "Auto-Detect Language":
+            lang_choice = ""
+
+        self._worker = OCRWorker(
+            self._current_file,
+            engine_name=engine_choice,
+            language_hint=lang_choice,
+            mode=mode_choice,
+        )
         self._worker.step_started.connect(self._on_step_started)
         self._worker.step_completed.connect(self._on_step_completed)
         self._worker.quality_ready.connect(self._on_quality_ready)
@@ -1135,7 +1400,34 @@ class OCRPage(QWidget):
             pr = result.page_results[0]
             self._raw_text_edit.setPlainText(pr.raw_text)
             self._norm_text_edit.setPlainText(pr.normalized_text)
-            
+            self._examiner_edit.setPlainText(pr.examiner_edited_text or pr.normalized_text)
+
+            if getattr(pr, "page_classification", None):
+                self._class_badge.setText(f"Type: {pr.page_classification}")
+
+            # Assemble truthful script and language detection summary for the top toolbar
+            scripts = set()
+            languages = set()
+            for page in result.page_results:
+                if getattr(page, "detected_script", None):
+                    scripts.add(page.detected_script)
+                if getattr(page, "detected_language", None):
+                    languages.add(page.detected_language)
+                for reg in getattr(page, "word_regions", []):
+                    s = getattr(reg, "script", "")
+                    l = getattr(reg, "language", "")
+                    if s and s != "Unknown":
+                        scripts.add(s)
+                    if l and l != "Unknown":
+                        languages.add(l)
+
+            scripts_str = ", ".join(sorted(scripts)) if scripts else "Auto-Identified"
+            langs_str = ", ".join(sorted(languages)) if languages else "Multi-lingual"
+            doc_type = getattr(pr, "page_classification", "Printed Document")
+            self._detection_info_label.setText(
+                f"Detection: Script: {scripts_str}  |  Language: {langs_str}  |  Type: {doc_type}"
+            )
+
             # Update reliability and record
             self._rel_overall.set_value(f"{pr.ocr_confidence:.1f}%")
             self._rel_engine.set_value(pr.ocr_engine_used)
@@ -1205,6 +1497,68 @@ class OCRPage(QWidget):
         self._populate_examination_matrix(result)
         self._populate_review_queue(result)
         self._populate_preprocessing_comparison(result)
+        self._populate_model_catalog()
+
+    def _on_save_examiner_edits(self):
+        """Save manual corrections made by examiner."""
+        if not self._current_result or not self._current_result.page_results:
+            QMessageBox.information(self, "No Document", "Please run OCR or load results first.")
+            return
+
+        edited_text = self._examiner_edit.toPlainText().strip()
+        pr = self._current_result.page_results[0]
+        pr.examiner_edited_text = edited_text
+
+        from services.db_service import get_db
+        from services.app_state import get_app_state
+        ctx = get_app_state().context
+        if ctx and ctx.has_document and ctx.case and ctx.evidence:
+            db = get_db()
+            db.save_examiner_edited_text(
+                ctx.case.case_id,
+                ctx.evidence.evidence_id,
+                pr.page_number,
+                edited_text
+            )
+            QMessageBox.information(
+                self, "Corrections Saved",
+                "Examiner manual corrections have been permanently saved to the evidence record.\n\n"
+                "Original raw machine OCR output and forensic hashes remain untouched."
+            )
+
+    def _populate_model_catalog(self):
+        """Populate the Model & Engine Catalog table."""
+        try:
+            from services.model_manager import get_model_manager
+            from PyQt5.QtWidgets import QTableWidgetItem
+            mgr = get_model_manager()
+            models = mgr.get_models()
+            self._model_catalog_table.setRowCount(len(models))
+
+            for row, m in enumerate(models):
+                self._model_catalog_table.setItem(row, 0, QTableWidgetItem(m.name))
+                self._model_catalog_table.setItem(row, 1, QTableWidgetItem(m.engine))
+
+                status_item = QTableWidgetItem(m.status)
+                if m.status == "INSTALLED":
+                    status_item.setForeground(QColor("#16A34A"))
+                elif m.status == "NOT_INSTALLED":
+                    status_item.setForeground(QColor("#DC2626"))
+                else:
+                    status_item.setForeground(QColor("#D97706"))
+                self._model_catalog_table.setItem(row, 2, status_item)
+
+                self._model_catalog_table.setItem(row, 3, QTableWidgetItem(m.version))
+                langs_str = ", ".join(m.supported_languages[:5])
+                if len(m.supported_languages) > 5:
+                    langs_str += f" (+{len(m.supported_languages)-5} more)"
+                self._model_catalog_table.setItem(row, 4, QTableWidgetItem(langs_str))
+                self._model_catalog_table.setItem(row, 5, QTableWidgetItem("Yes (Offline)" if m.is_offline_ready else "No (Requires download)"))
+                self._model_catalog_table.setItem(row, 6, QTableWidgetItem(m.memory_requirement))
+
+            self._model_catalog_table.resizeColumnsToContents()
+        except Exception as e:
+            logger.warning(f"Error populating model catalog: {e}")
 
     def _populate_examination_matrix(self, result: OCRDocumentResult):
         from PyQt5.QtWidgets import QTableWidgetItem
@@ -1230,7 +1584,7 @@ class OCRPage(QWidget):
             self._exam_matrix_table.setItem(i, 0, QTableWidgetItem(name))
             
             status_item = QTableWidgetItem(status)
-            status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            status_item.setTextAlignment(Qt.AlignCenter)
             if status == "✓":
                 status_item.setForeground(QColor("#2E7D32"))
             else:
@@ -1483,24 +1837,102 @@ class OCRPage(QWidget):
         self._lang_conf_label.setText("Language: —")
 
     def _update_engine_status(self):
-        """Check and display OCR engine availability."""
+        """Check and display single consolidated OCR engine availability."""
         try:
             from engines.ocr_manager import get_ocr_manager
             manager = get_ocr_manager()
             manager.initialize()
 
-            if manager.has_engines:
-                summaries = []
-                for engine in manager.available_engines:
-                    summaries.append(f"{engine.name()}: Available")
-                self._engine_status.setText("  |  ".join(summaries))
-                self._engine_status.setStyleSheet(
-                    "font-size: 10px; color: #2E7D32; font-weight: 500;"
-                )
+            indic_eng = None
+            tess_eng = None
+            for eng in manager.available_engines:
+                if eng.name() == "IndicOCR":
+                    indic_eng = eng
+                elif "tesseract" in eng.name().lower():
+                    tess_eng = eng
+
+            if indic_eng and hasattr(indic_eng, "is_operational") and indic_eng.is_operational():
+                self._engine_status.setText("IndicOCR Operational")
+                self._model_status_dot.setStyleSheet("font-size: 11px; color: #16A34A;")
+                self._btn_setup_indic.setText("⚙ Models")
+            elif indic_eng and indic_eng.is_available():
+                self._engine_status.setText("IndicOCR Ready (Offline)")
+                self._model_status_dot.setStyleSheet("font-size: 11px; color: #0D9488;")
+                self._btn_setup_indic.setText("⚙ Models")
+            elif indic_eng and getattr(indic_eng, "_init_failed", False):
+                self._engine_status.setText("IndicOCR Load Failed")
+                self._model_status_dot.setStyleSheet("font-size: 11px; color: #DC2626;")
+                self._btn_setup_indic.setText("⚙ Retry Setup")
+            elif tess_eng and tess_eng.is_available():
+                self._engine_status.setText("Tesseract Ready (IndicOCR Missing)")
+                self._model_status_dot.setStyleSheet("font-size: 11px; color: #D97706;")
+                self._btn_setup_indic.setText("⚙ Setup IndicOCR")
             else:
-                self._engine_status.setText("Tesseract: Unavailable  |  PaddleOCR: Unavailable")
-                self._engine_status.setStyleSheet(
-                    "font-size: 10px; color: #C62828; font-weight: 500;"
-                )
+                self._engine_status.setText("OCR Engines Unavailable")
+                self._model_status_dot.setStyleSheet("font-size: 11px; color: #DC2626;")
+                self._btn_setup_indic.setText("⚙ Setup")
+
+            self._refresh_engine_selector()
+        except Exception as e:
+            logger.error(f"Error updating engine status: {e}")
+            self._engine_status.setText("Engine status unavailable")
+            self._model_status_dot.setStyleSheet("font-size: 11px; color: #94A3B8;")
+
+    def _refresh_engine_selector(self):
+        """Populate the engine selector dynamically based on available, verified engines."""
+        current = self._engine_selector.currentText()
+        self._engine_selector.blockSignals(True)
+        self._engine_selector.clear()
+        self._engine_selector.addItem("Automatic (Multi-Engine Consensus)")
+
+        from engines.ocr_manager import get_ocr_manager
+        mgr = get_ocr_manager()
+        mgr.initialize()
+
+        has_indic = False
+        has_tess = False
+        has_paddle = False
+
+        for eng in mgr.available_engines:
+            if eng.name() == "IndicOCR" and eng.is_available():
+                has_indic = True
+            elif "tesseract" in eng.name().lower():
+                has_tess = True
+            elif "paddle" in eng.name().lower():
+                has_paddle = True
+
+        if has_indic:
+            self._engine_selector.addItem("IndicOCR")
+        if has_tess:
+            self._engine_selector.addItem("Tesseract OCR")
+        if has_paddle:
+            self._engine_selector.addItem("PaddleOCR")
+
+        # Restore selection if still valid
+        idx = self._engine_selector.findText(current)
+        if idx >= 0:
+            self._engine_selector.setCurrentIndex(idx)
+        else:
+            self._engine_selector.setCurrentIndex(0)
+        self._engine_selector.blockSignals(False)
+
+    def _open_indic_setup_dialog(self):
+        """Open the IndicOCR model setup and verification dialog."""
+        from ui.dialogs.indic_ocr_setup_dialog import IndicOCRSetupDialog
+        dlg = IndicOCRSetupDialog(self)
+        dlg.model_installed_signal.connect(self._on_indic_installed)
+        dlg.exec_()
+        self._update_engine_status()
+        self._populate_model_catalog()
+
+    def _on_indic_installed(self):
+        """Handle signal when IndicOCR has been successfully installed and verified."""
+        try:
+            from engines.ocr_manager import get_ocr_manager
+            mgr = get_ocr_manager()
+            mgr._initialized = False
+            mgr.initialize()
         except Exception:
-            self._engine_status.setText("Engine status unknown")
+            pass
+        self._update_engine_status()
+        self._populate_model_catalog()

@@ -23,7 +23,7 @@ class ForensicHistogramWidget(QLabel):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setMinimumSize(450, 240)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px;")
 
         self._hist_data: Optional[HistogramData] = None

@@ -34,10 +34,10 @@ class CommandPalette(QDialog):
     def __init__(self, commands: List[CommandItem], parent=None):
         super().__init__(parent)
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.Dialog
+            Qt.FramelessWindowHint |
+            Qt.Dialog
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.setModal(True)
 
         self._commands = commands
@@ -157,8 +157,8 @@ class CommandPalette(QDialog):
                 color: {Colors.ACCENT};
             }}
         """)
-        self._list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._list.itemActivated.connect(self._on_activate)
         self._list.itemDoubleClicked.connect(self._on_activate)
         container_layout.addWidget(self._list)
@@ -178,9 +178,9 @@ class CommandPalette(QDialog):
             if cmd.category != current_category:
                 current_category = cmd.category
                 sep_item = QListWidgetItem(f"  {current_category.upper()}")
-                sep_item.setFlags(Qt.ItemFlag.NoItemFlags)
-                sep_item.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-                sep_item.setForeground(Qt.GlobalColor.gray)
+                sep_item.setFlags(Qt.NoItemFlags)
+                sep_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
+                sep_item.setForeground(Qt.gray)
                 sep_item.setSizeHint(QSize(0, 28))
                 self._list.addItem(sep_item)
 
@@ -190,14 +190,14 @@ class CommandPalette(QDialog):
             if cmd.shortcut:
                 display = f"{cmd.name}    {cmd.shortcut}"
             item.setText(display)
-            item.setData(Qt.ItemDataRole.UserRole, cmd)
+            item.setData(Qt.UserRole, cmd)
             item.setSizeHint(QSize(0, 36))
             self._list.addItem(item)
 
         # Select first selectable item
         for i in range(self._list.count()):
             item = self._list.item(i)
-            if item and item.flags() & Qt.ItemFlag.ItemIsSelectable:
+            if item and item.flags() & Qt.ItemIsSelectable:
                 self._list.setCurrentItem(item)
                 break
 
@@ -219,7 +219,7 @@ class CommandPalette(QDialog):
 
     def _on_activate(self, item: QListWidgetItem):
         """Execute the selected command."""
-        cmd = item.data(Qt.ItemDataRole.UserRole)
+        cmd = item.data(Qt.UserRole)
         if cmd and isinstance(cmd, CommandItem) and cmd.callback:
             self.accept()
             cmd.callback()
@@ -228,18 +228,18 @@ class CommandPalette(QDialog):
         """Handle keyboard navigation in search field."""
         if obj == self._search and event.type() == QEvent.Type.KeyPress:
             key = event.key()
-            if key == Qt.Key.Key_Escape:
+            if key == Qt.Key_Escape:
                 self.reject()
                 return True
-            elif key == Qt.Key.Key_Down:
+            elif key == Qt.Key_Down:
                 self._move_selection(1)
                 return True
-            elif key == Qt.Key.Key_Up:
+            elif key == Qt.Key_Up:
                 self._move_selection(-1)
                 return True
-            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            elif key in (Qt.Key_Return, Qt.Key_Enter):
                 current = self._list.currentItem()
-                if current and current.flags() & Qt.ItemFlag.ItemIsSelectable:
+                if current and current.flags() & Qt.ItemIsSelectable:
                     self._on_activate(current)
                 return True
         return super().eventFilter(obj, event)
@@ -255,13 +255,13 @@ class CommandPalette(QDialog):
         # Skip non-selectable items
         while 0 <= new_row < count:
             item = self._list.item(new_row)
-            if item and item.flags() & Qt.ItemFlag.ItemIsSelectable:
+            if item and item.flags() & Qt.ItemIsSelectable:
                 self._list.setCurrentRow(new_row)
                 return
             new_row += direction
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape:
+        if event.key() == Qt.Key_Escape:
             self.reject()
         else:
             super().keyPressEvent(event)

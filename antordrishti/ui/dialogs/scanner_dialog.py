@@ -78,7 +78,7 @@ def _action_button(text: str, primary: bool = False, icon_name: str = "") -> QPu
         color = "#FFFFFF" if primary else Colors.ACCENT
         btn.setIcon(get_icon(icon_name, color))
     btn.setFixedHeight(34)
-    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setCursor(Qt.PointingHandCursor)
 
     if primary:
         btn.setStyleSheet(f"""
@@ -145,7 +145,7 @@ def _section_header(text: str) -> QLabel:
 def _separator() -> QFrame:
     """Create a horizontal separator."""
     sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
+    sep.setFrameShape(QFrame.HLine)
     sep.setStyleSheet(f"background-color: {Colors.BORDER_LIGHT}; max-height: 1px; border: none;")
     return sep
 
@@ -364,7 +364,7 @@ class ScannerDialog(QDialog):
 
         self._preview_label = QLabel()
         self._preview_label.setFixedHeight(150)
-        self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._preview_label.setAlignment(Qt.AlignCenter)
         self._preview_label.setStyleSheet(f"""
             background-color: {Colors.PANEL_ALT};
             border: 1px dashed {Colors.BORDER};
@@ -672,7 +672,7 @@ class ScannerDialog(QDialog):
                     get_icon(Icons.SCAN, Colors.ACCENT),
                     f"{dev.name}\n{dev.manufacturer} — {dev.model}"
                 )
-                item.setData(Qt.ItemDataRole.UserRole, dev)
+                item.setData(Qt.UserRole, dev)
                 self._usb_list.addItem(item)
             self._usb_info.setText(f"Found {len(devices)} scanner(s)")
         else:
@@ -687,7 +687,7 @@ class ScannerDialog(QDialog):
     def _on_usb_device_selected(self, current: QListWidgetItem, previous):
         """Handle USB device selection."""
         if current:
-            dev: ScannerDevice = current.data(Qt.ItemDataRole.UserRole)
+            dev: ScannerDevice = current.data(Qt.UserRole)
             self._selected_device = dev
             self._usb_info.setText(
                 f"Name: {dev.name}\n"
@@ -767,7 +767,7 @@ class ScannerDialog(QDialog):
                     get_icon("mdi.lan", Colors.ACCENT),
                     f"{dev.name}\n{dev.ip_address}:{dev.port}"
                 )
-                item.setData(Qt.ItemDataRole.UserRole, dev)
+                item.setData(Qt.UserRole, dev)
                 self._network_list.addItem(item)
             self._network_status.setText(f"Found {len(devices)} network scanner(s).")
         else:
@@ -781,7 +781,7 @@ class ScannerDialog(QDialog):
     def _on_network_device_selected(self, current: QListWidgetItem, previous):
         """Handle network device selection."""
         if current:
-            dev: ScannerDevice = current.data(Qt.ItemDataRole.UserRole)
+            dev: ScannerDevice = current.data(Qt.UserRole)
             self._selected_device = dev
             self._btn_scan.setEnabled(True)
             self._update_status_badge("Network scanner selected", "success")
@@ -925,8 +925,8 @@ class ScannerDialog(QDialog):
             if not pixmap.isNull():
                 scaled = pixmap.scaled(
                     self._preview_label.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation
                 )
                 self._preview_label.setPixmap(scaled)
             else:

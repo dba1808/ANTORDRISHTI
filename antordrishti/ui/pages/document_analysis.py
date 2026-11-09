@@ -44,8 +44,11 @@ class ForensicToolsPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setMinimumWidth(320)
+        self.setMaximumWidth(700)
         self.setStyleSheet("background-color: #FFFFFF;")
+        self._current_hist_pixmap: Optional[QPixmap] = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -60,17 +63,24 @@ class ForensicToolsPanel(QWidget):
             }
             QTabBar::tab {
                 background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
+                border: 1px solid #CBD5E1;
                 border-bottom: none;
-                padding: 6px 12px;
-                font-size: 11px;
+                padding: 8px 16px;
+                font-size: 12px;
                 font-weight: 600;
                 color: #475569;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                margin-right: 2px;
             }
             QTabBar::tab:selected {
                 background-color: #FFFFFF;
                 color: #0F172A;
-                border-bottom: 2px solid #B08D3A;
+                border-bottom: 3px solid #C18A32;
+            }
+            QTabBar::tab:hover:!selected {
+                background-color: #FFF8E9;
+                color: #0F172A;
             }
         """)
 
@@ -91,8 +101,8 @@ class ForensicToolsPanel(QWidget):
     def _build_histogram_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -107,14 +117,14 @@ class ForensicToolsPanel(QWidget):
         info_box.setStyleSheet("""
             QFrame {
                 background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
-                border-radius: 6px;
+                border: 1px solid #D6DCE5;
+                border-radius: 8px;
                 padding: 4px;
             }
         """)
         info_layout = QVBoxLayout(info_box)
-        info_layout.setContentsMargins(8, 6, 8, 6)
-        info_layout.setSpacing(4)
+        info_layout.setContentsMargins(10, 8, 10, 8)
+        info_layout.setSpacing(5)
 
         self.info_resolution = InfoRow("Resolution", "—")
         self.info_colorspace = InfoRow("Color Space", "—")
@@ -141,14 +151,14 @@ class ForensicToolsPanel(QWidget):
 
         # Large clean histogram chart display
         self.hist_chart_label = QLabel("Histogram will display when document is loaded.")
-        self.hist_chart_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hist_chart_label.setAlignment(Qt.AlignCenter)
         self.hist_chart_label.setStyleSheet("""
             QLabel {
                 background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
+                border: 1px solid #D6DCE5;
                 border-radius: 6px;
                 color: #64748B;
-                font-size: 11px;
+                font-size: 12px;
             }
         """)
         self.hist_chart_label.setFixedHeight(230)
@@ -160,19 +170,20 @@ class ForensicToolsPanel(QWidget):
         stats_box.setStyleSheet("""
             QFrame {
                 background-color: #F8FAFC;
-                border: 1px solid #E2E8F0;
-                border-radius: 6px;
+                border: 1px solid #D6DCE5;
+                border-radius: 8px;
                 padding: 4px;
             }
         """)
         stats_grid = QGridLayout(stats_box)
-        stats_grid.setContentsMargins(8, 6, 8, 6)
-        stats_grid.setSpacing(6)
+        stats_grid.setContentsMargins(10, 8, 10, 8)
+        stats_grid.setHorizontalSpacing(14)
+        stats_grid.setVerticalSpacing(6)
 
-        self.stat_mean = InfoRow("Mean", "—")
-        self.stat_std = InfoRow("Std Dev", "—")
-        self.stat_min = InfoRow("Min", "—")
-        self.stat_max = InfoRow("Max", "—")
+        self.stat_mean = InfoRow("Mean", "—", key_width=58)
+        self.stat_std = InfoRow("Std Dev", "—", key_width=58)
+        self.stat_min = InfoRow("Min", "—", key_width=58)
+        self.stat_max = InfoRow("Max", "—", key_width=58)
 
         stats_grid.addWidget(self.stat_mean, 0, 0)
         stats_grid.addWidget(self.stat_std, 0, 1)
@@ -181,10 +192,12 @@ class ForensicToolsPanel(QWidget):
         layout.addWidget(stats_box)
 
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
+        btn_row.setSpacing(8)
         btn_refresh_hist = ActionButton("Refresh")
+        btn_refresh_hist.setFixedHeight(32)
         btn_refresh_hist.clicked.connect(self._refresh_hist_chart)
         btn_export_hist = ActionButton("Export Plot", primary=True)
+        btn_export_hist.setFixedHeight(32)
         btn_export_hist.clicked.connect(self.export_histogram_requested.emit)
         btn_row.addWidget(btn_refresh_hist)
         btn_row.addWidget(btn_export_hist)
@@ -197,8 +210,8 @@ class ForensicToolsPanel(QWidget):
     def _build_tools_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -334,18 +347,24 @@ class ForensicToolsPanel(QWidget):
             QListWidget {
                 background-color: #FFFFFF;
                 border: 1px solid #E2E8F0;
-                border-radius: 4px;
-                font-size: 11px;
+                border-radius: 6px;
+                font-size: 12px;
+                padding: 2px;
             }
             QListWidget::item {
-                padding: 6px 8px;
-                border-bottom: 1px solid #F1F5F9;
+                padding: 7px 10px;
+                border-radius: 4px;
+                margin: 1px 2px;
                 color: #0F172A;
+            }
+            QListWidget::item:hover:!selected {
+                background-color: #F8FAFC;
             }
             QListWidget::item:selected {
                 background-color: #FAF4E6;
+                border: 1px solid #E8DCBE;
                 color: #785F23;
-                font-weight: 700;
+                font-weight: 600;
             }
         """)
         layout.addWidget(self.history_list, 1)
@@ -382,15 +401,26 @@ class ForensicToolsPanel(QWidget):
         if hist_img is not None:
             qimg = ip.cv_to_qimage(hist_img)
             if qimg:
-                pix = QPixmap.fromImage(qimg)
-                self.hist_chart_label.setPixmap(pix.scaled(
-                    max(200, self.hist_chart_label.width() - 10), 220,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
-                ))
+                self._current_hist_pixmap = QPixmap.fromImage(qimg)
+                self._update_chart_display()
         else:
+            self._current_hist_pixmap = None
             self.hist_chart_label.clear()
             self.hist_chart_label.setText("No active histogram.")
+
+    def _update_chart_display(self):
+        if getattr(self, "_current_hist_pixmap", None) and not self._current_hist_pixmap.isNull():
+            w = max(240, self.hist_chart_label.width() - 8)
+            h = max(160, self.hist_chart_label.height() - 8)
+            self.hist_chart_label.setPixmap(self._current_hist_pixmap.scaled(
+                w, h,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation
+            ))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_chart_display()
 
     def set_statistics(self, mean_val: str, std_val: str, min_val: str, max_val: str):
         self.stat_mean.set_value(mean_val)
@@ -419,7 +449,8 @@ class DocumentAnalysisPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setMinimumWidth(650)
         self.setStyleSheet("background-color: #FFFFFF;")
 
         self._current_context = None
@@ -434,13 +465,25 @@ class DocumentAnalysisPage(QWidget):
         layout.addWidget(self.viewer_toolbar)
 
         # Splitter between central DocumentViewer and right ForensicToolsPanel
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setStyleSheet("QSplitter::handle { background-color: #E2E8F0; width: 1px; }")
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(6)
+        splitter.setChildrenCollapsible(False)
+        splitter.setStyleSheet("""
+            QSplitter::handle:horizontal {
+                background-color: #F1F5F9;
+                border-left: 1px solid #CBD5E1;
+                border-right: 1px solid #CBD5E1;
+            }
+            QSplitter::handle:horizontal:hover {
+                background-color: #C18A32;
+            }
+        """)
 
         # Main Document Viewer with Filmstrip & Comparisons
         self.document_viewer = DocumentViewer()
         self.document_viewer.history_updated.connect(self._on_history_updated)
         self.document_viewer.page_changed.connect(self._on_page_changed)
+        self.document_viewer.setMinimumWidth(420)
         splitter.addWidget(self.document_viewer)
 
         # Right Tools Panel (Histogram, Info, OpenCV Tools, History)
@@ -451,11 +494,13 @@ class DocumentAnalysisPage(QWidget):
         self.tools_panel.redo_requested.connect(self.document_viewer.redo)
         self.tools_panel.reset_requested.connect(self.document_viewer.reset_to_original)
         self.tools_panel.save_requested.connect(self.save_processed_requested.emit)
+        self.tools_panel.setMinimumWidth(320)
+        self.tools_panel.setMaximumWidth(700)
 
         splitter.addWidget(self.tools_panel)
-        splitter.setStretchFactor(0, 1)  # document viewer gets maximum space
-        splitter.setStretchFactor(1, 0)
-        splitter.setSizes([850, 320])
+        splitter.setStretchFactor(0, 3)  # document viewer gets ~60%
+        splitter.setStretchFactor(1, 2)  # tools panel gets ~40%
+        splitter.setSizes([750, 420])
 
         layout.addWidget(splitter, 1)
 

@@ -10,17 +10,18 @@ from typing import Optional, Tuple, Dict, Any
 
 from PyQt5.QtGui import QImage
 
-
 def qimage_to_cv(qimage: QImage) -> Optional[np.ndarray]:
     """Convert a QImage to a numpy array (BGR format for OpenCV)."""
     try:
-        qimage = qimage.convertToFormat(QImage.Format.Format_RGB888)
-        width = qimage.width()
-        height = qimage.height()
-        bytes_per_line = qimage.bytesPerLine()
-        ptr = qimage.bits()
+        if qimage is None or qimage.isNull():
+            return None
+        converted = qimage.convertToFormat(QImage.Format_RGB888)
+        width = converted.width()
+        height = converted.height()
+        bytes_per_line = converted.bytesPerLine()
+        ptr = converted.bits()
         ptr.setsize(height * bytes_per_line)
-        arr = np.array(ptr).reshape(height, bytes_per_line)
+        arr = np.array(ptr, dtype=np.uint8).reshape(height, bytes_per_line)
         arr = arr[:, :width * 3].reshape(height, width, 3)
         return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
     except Exception:
@@ -30,25 +31,25 @@ def qimage_to_cv(qimage: QImage) -> Optional[np.ndarray]:
 def cv_to_qimage(cv_image: np.ndarray) -> Optional[QImage]:
     """Convert a numpy array (BGR, BGRA, or Grayscale) to QImage."""
     try:
-        if cv_image is None:
+        if cv_image is None or cv_image.size == 0:
             return None
         if len(cv_image.shape) == 2:
             h, w = cv_image.shape
             bytes_per_line = w
-            return QImage(cv_image.data, w, h, bytes_per_line,
-                          QImage.Format.Format_Grayscale8).copy()
+            gray = np.ascontiguousarray(cv_image, dtype=np.uint8)
+            return QImage(gray.tobytes(), w, h, bytes_per_line, QImage.Format_Grayscale8).copy()
         elif len(cv_image.shape) == 3:
             h, w, ch = cv_image.shape
             if ch == 3:
                 rgb = cv2.cvtColor(cv_image, cv2.COLOR_BGR2RGB)
+                rgb = np.ascontiguousarray(rgb, dtype=np.uint8)
                 bytes_per_line = 3 * w
-                return QImage(rgb.data, w, h, bytes_per_line,
-                              QImage.Format.Format_RGB888).copy()
+                return QImage(rgb.tobytes(), w, h, bytes_per_line, QImage.Format_RGB888).copy()
             elif ch == 4:
                 rgba = cv2.cvtColor(cv_image, cv2.COLOR_BGRA2RGBA)
+                rgba = np.ascontiguousarray(rgba, dtype=np.uint8)
                 bytes_per_line = 4 * w
-                return QImage(rgba.data, w, h, bytes_per_line,
-                              QImage.Format.Format_RGBA8888).copy()
+                return QImage(rgba.tobytes(), w, h, bytes_per_line, QImage.Format_RGBA8888).copy()
         return None
     except Exception:
         return None

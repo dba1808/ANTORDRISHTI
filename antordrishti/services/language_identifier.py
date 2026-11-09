@@ -119,6 +119,16 @@ MAITHILI_MARKERS = {
     "सेहो", "जखन", "तक", "वा", "मुदा", "अगर", "कारण",
 }
 
+BODO_MARKERS = {
+    "दं", "मोन", "गनां", "आरो", "खौ", "नो", "जों", "नि", "सासे", "बे",
+    "नों", "आं", "थाय", "दिनै", "हादोर", "गासै", "मानो",
+}
+
+DOGRI_MARKERS = {
+    "ऐ", "हा", "गे", "कन्ने", "ते", "इक", "दी", "दे", "दा", "ने",
+    "सब्भे", "तुस", "आस", "इत्थै", "उत्थै", "कुत्थै", "की", "जे",
+}
+
 # Bengali vs Assamese discriminators
 BENGALI_MARKERS = {
     "হয়", "হচ্ছে", "ছিল", "ছিলেন", "এর", "তার", "যার", "এটি",
@@ -331,10 +341,34 @@ def _identify_devanagari_language(
         "Nepali": NEPALI_MARKERS,
         "Konkani": KONKANI_MARKERS,
         "Maithili": MAITHILI_MARKERS,
+        "Bodo": BODO_MARKERS,
+        "Dogri": DOGRI_MARKERS,
     }
 
     total_words = len(words)
     word_set = set(words)
+
+    marker_match_counts = {
+        lang: sum(1 for w in words if w in markers)
+        for lang, markers in lang_markers.items()
+    }
+    max_marker_matches = max(marker_match_counts.values()) if marker_match_counts else 0
+
+    # If no grammatical/function word markers match, language is uncertain despite Devanagari script
+    if max_marker_matches == 0:
+        result.language = "Devanagari (Uncertain / Multiple Candidates)"
+        result.confidence = 25.0
+        result.confidence_level = "Inconclusive"
+        result.method = "Script detected: Devanagari (Specific language inconclusive without grammatical markers)"
+        result.alternatives = [
+            LanguageCandidate(language="Hindi", confidence=25.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Marathi", confidence=25.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Nepali", confidence=20.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Sanskrit", confidence=15.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Konkani", confidence=10.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Maithili", confidence=10.0, method="Devanagari candidate"),
+        ]
+        return result
 
     for lang_name, markers in lang_markers.items():
         matches = word_set.intersection(markers)
@@ -353,19 +387,17 @@ def _identify_devanagari_language(
         ld_lang, ld_conf = langdetect_result
         mapped = _map_langdetect_to_indian(ld_lang)
         if mapped and mapped in scores:
-            # Boost the langdetect result
             scores[mapped] += ld_conf * 30
 
     # Find winner
-    if scores:
+    has_positive_score = any(s > 0 for s in scores.values())
+    if has_positive_score:
         sorted_scores = sorted(scores.items(), key=lambda x: x[1], reverse=True)
         best_lang, best_score = sorted_scores[0]
 
-        # Normalize confidence
         total_score = sum(s for _, s in sorted_scores) or 1.0
         confidence = min(99.0, (best_score / total_score) * 100)
 
-        # If scores are too close, lower confidence
         if len(sorted_scores) > 1:
             second_score = sorted_scores[1][1]
             if best_score > 0 and second_score / best_score > 0.7:
@@ -376,8 +408,7 @@ def _identify_devanagari_language(
         result.confidence_level = _get_confidence_level(confidence)
         result.method = "Word marker analysis + statistical"
 
-        # Add alternatives
-        for lang_name, score in sorted_scores[1:4]:
+        for lang_name, score in sorted_scores[1:5]:
             if score > 0:
                 alt_conf = round(min(99.0, (score / total_score) * 100), 1)
                 result.alternatives.append(LanguageCandidate(
@@ -386,10 +417,19 @@ def _identify_devanagari_language(
                     method="Word marker analysis",
                 ))
     else:
-        result.language = "Hindi"
-        result.confidence = 30.0
-        result.confidence_level = "Low"
-        result.method = "Default (no marker matches)"
+        # Script is Devanagari, but specific language is uncertain from text
+        result.language = "Devanagari (Uncertain / Multiple Candidates)"
+        result.confidence = 25.0
+        result.confidence_level = "Inconclusive"
+        result.method = "Script detected: Devanagari (Specific language inconclusive without manual selection)"
+        result.alternatives = [
+            LanguageCandidate(language="Hindi", confidence=25.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Marathi", confidence=25.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Nepali", confidence=20.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Sanskrit", confidence=15.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Konkani", confidence=10.0, method="Devanagari candidate"),
+            LanguageCandidate(language="Maithili", confidence=10.0, method="Devanagari candidate"),
+        ]
 
     # Check for mixed language (English + Devanagari)
     if script_result.alternatives:
@@ -455,9 +495,15 @@ def _identify_bengali_assamese(
                 method="Word marker analysis",
             ))
     else:
-        # Default to Bengali (more common)
-        result.language = "Bengali"
-        result.confidence = 60.0
+        # If neither marker matches and no Assamese chars, report Bengali script with inconclusive language
+        result.language = "Bengali / Assamese (Script: Bengali)"
+        result.confidence = 35.0
+        result.confidence_level = "Inconclusive"
+        result.method = "Script detected: Bengali (Specific language inconclusive without distinct markers)"
+        result.alternatives = [
+            LanguageCandidate(language="Bengali", confidence=50.0, method="Bengali script candidate"),
+            LanguageCandidate(language="Assamese", confidence=50.0, method="Bengali script candidate"),
+        ]
 
     # Apply langdetect as secondary signal
     langdetect_result = _try_langdetect(text)
@@ -519,8 +565,15 @@ def _identify_perso_arabic_language(
                     method="Word marker analysis",
                 ))
     else:
-        result.language = "Urdu"  # Most common Perso-Arabic Indian language
-        result.confidence = 50.0
+        result.language = "Perso-Arabic (Uncertain: Urdu / Sindhi / Kashmiri)"
+        result.confidence = 35.0
+        result.confidence_level = "Inconclusive"
+        result.method = "Script detected: Perso-Arabic (Specific language inconclusive without distinct markers)"
+        result.alternatives = [
+            LanguageCandidate(language="Urdu", confidence=40.0, method="Perso-Arabic candidate"),
+            LanguageCandidate(language="Kashmiri", confidence=30.0, method="Perso-Arabic candidate"),
+            LanguageCandidate(language="Sindhi", confidence=30.0, method="Perso-Arabic candidate"),
+        ]
 
     result.confidence_level = _get_confidence_level(result.confidence)
     result.method = "Character + word marker analysis"

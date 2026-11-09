@@ -38,7 +38,7 @@ class ELAPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = QSplitter(Qt.Horizontal)
         splitter.setStyleSheet("QSplitter::handle { background-color: #E2E8F0; width: 1px; }")
 
         # ── Center: ELA Workspace ────────────────────────────
@@ -72,7 +72,7 @@ class ELAPage(QWidget):
         right_panel = QScrollArea()
         right_panel.setWidgetResizable(True)
         right_panel.setFixedWidth(280)
-        right_panel.setFrameShape(QFrame.Shape.NoFrame)
+        right_panel.setFrameShape(QFrame.NoFrame)
         right_panel.setStyleSheet("""
             QScrollArea {
                 background-color: #FFFFFF;

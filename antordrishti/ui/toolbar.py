@@ -28,32 +28,39 @@ class MainToolbar(QToolBar):
     def __init__(self, parent=None):
         super().__init__("Main Toolbar", parent)
         self.setMovable(False)
-        self.setIconSize(QSize(Sizes.TOOLBAR_ICON, Sizes.TOOLBAR_ICON))
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setFixedHeight(Sizes.TOOLBAR_HEIGHT)
+        self.setIconSize(QSize(16, 16))
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # type: ignore[arg-type]
+        self.setFixedHeight(44)
         self.setStyleSheet("""
             QToolBar {
                 background-color: #FFFFFF;
-                border-bottom: 1px solid #E2E8F0;
-                padding: 2px 10px;
-                spacing: 6px;
+                border-bottom: 1px solid #D5DCE5;
+                padding: 4px 14px;
+                spacing: 4px;
             }
             QToolButton {
                 background: transparent;
                 border: 1px solid transparent;
-                border-radius: 4px;
-                padding: 5px 10px;
-                font-size: 11px;
+                border-radius: 5px;
+                padding: 5px 12px;
+                font-size: 13px;
                 font-weight: 500;
-                color: #334155;
+                color: #202B3C;
             }
             QToolButton:hover {
-                background-color: #F8FAFC;
-                border: 1px solid #CBD5E1;
-                color: #0F172A;
+                background-color: #F5F7FA;
+                border: 1px solid #D5DCE5;
+                color: #202B3C;
             }
             QToolButton:pressed {
-                background-color: #F1F5F9;
+                background-color: #F8F3E9;
+                border: 1px solid #A77B35;
+                color: #202B3C;
+            }
+            QToolBar::separator {
+                width: 1px;
+                background-color: #E5E9EF;
+                margin: 7px 8px;
             }
         """)
 
@@ -70,10 +77,9 @@ class MainToolbar(QToolBar):
              "Open PDF document (Ctrl+D)", False),
             ("Open Any", Icons.OPEN, self.open_clicked,
              "Open any supported document (Ctrl+O)", False),
-            None,  # separator
+            None,
             ("Save", Icons.SAVE, self.save_clicked,
              "Save processed evidence (Ctrl+S)", False),
-            None,
             ("Scan", Icons.SCAN, self.scan_clicked,
              "Acquire document from scanner", False),
             None,
@@ -88,13 +94,13 @@ class MainToolbar(QToolBar):
                 self.addSeparator()
             else:
                 text, icon_name, signal, tooltip, is_primary = item
-                icon_color = "#B08D3A" if is_primary else "#475569"
-                action = QAction(get_icon(icon_name, icon_color, 18), text, self)
+                icon_color = "#A77B35" if is_primary else "#475569"
+                action = QAction(get_icon(icon_name, icon_color, 16), text, self)
                 action.setToolTip(tooltip)
                 action.triggered.connect(lambda _, s=signal: s.emit())
                 self.addAction(action)
 
         # Spacer
         spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.addWidget(spacer)

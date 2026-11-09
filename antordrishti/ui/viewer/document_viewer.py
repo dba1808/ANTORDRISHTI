@@ -35,22 +35,22 @@ class ThumbnailButton(QPushButton):
         super().__init__(parent)
         self.page_num = page_num
         self.setCheckable(True)
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setFixedSize(110, 135)
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setFixedSize(114, 138)
         self.setIcon(QIcon(pixmap))
-        self.setIconSize(QSize(90, 100))
+        self.setIconSize(QSize(92, 102))
         self.setText(f"Page {page_num + 1}")
         self.setStyleSheet("""
             ThumbnailButton {
                 background-color: #FFFFFF;
                 border: 1px solid #E2E8F0;
-                border-radius: 4px;
-                font-size: 10px;
+                border-radius: 6px;
+                font-size: 11px;
                 font-weight: 600;
                 color: #475569;
                 text-align: center;
-                padding-top: 4px;
-                padding-bottom: 4px;
+                padding-top: 5px;
+                padding-bottom: 5px;
             }
             ThumbnailButton:hover {
                 border-color: #CBD5E1;
@@ -83,28 +83,32 @@ class SingleGraphicsView(QGraphicsView):
         self._panning = False
         self._pan_start = QPointF()
 
-        self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        self.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setRenderHint(QPainter.Antialiasing, True)
+        self.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        self.setDragMode(QGraphicsView.NoDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
+        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        from PyQt5.QtGui import QBrush, QColor
+        self._scene.setBackgroundBrush(QBrush(QColor("#F8FAFC")))
 
-        self.setStyleSheet("background-color: #F8FAFC; border: none;")
+        self.setStyleSheet("QGraphicsView { background-color: #F8FAFC; border: 1.5px solid #0F172A; border-radius: 4px; }")
 
     def set_image(self, image: QImage, preserve_zoom: bool = False):
         self._scene.clear()
         self._current_image = image
-        if image and not image.isNull():
+        if image and not image.isNull() and image.width() > 0 and image.height() > 0:
             pixmap = QPixmap.fromImage(image)
-            self._pixmap_item = self._scene.addPixmap(pixmap)
-            self._scene.setSceneRect(QRectF(pixmap.rect()))
-            if not preserve_zoom:
-                self.fit_to_window()
-        else:
-            self._pixmap_item = None
+            if not pixmap.isNull():
+                self._pixmap_item = self._scene.addPixmap(pixmap)
+                self._scene.setSceneRect(QRectF(pixmap.rect()))
+                if not preserve_zoom:
+                    self.fit_to_window()
+                return
+        self._pixmap_item = None
+        self._scene.setSceneRect(QRectF())
 
     def get_image(self) -> Optional[QImage]:
         return self._current_image
@@ -116,12 +120,24 @@ class SingleGraphicsView(QGraphicsView):
         self._zoom_factor = 1.0
 
     def fit_to_window(self):
-        if self._pixmap_item and self.viewport().width() > 0 and self.viewport().height() > 0:
-            self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        if (
+            self._pixmap_item
+            and not self._pixmap_item.pixmap().isNull()
+            and self._scene.sceneRect().width() > 0
+            and self._scene.sceneRect().height() > 0
+            and self.viewport().width() > 0
+            and self.viewport().height() > 0
+        ):
+            self.fitInView(self._scene.sceneRect(), Qt.KeepAspectRatio)
             self._update_zoom_factor()
 
     def fit_to_width(self):
-        if self._pixmap_item and self.viewport().width() > 0:
+        if (
+            self._pixmap_item
+            and not self._pixmap_item.pixmap().isNull()
+            and self._scene.sceneRect().width() > 0
+            and self.viewport().width() > 0
+        ):
             scale = self.viewport().width() / max(1.0, self._scene.sceneRect().width())
             self.resetTransform()
             self.scale(scale, scale)
@@ -162,11 +178,11 @@ class SingleGraphicsView(QGraphicsView):
             self.zoom_out()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton:
+        if event.button() == Qt.MiddleButton:
             self._panning = True
             self._pan_start = event.pos()
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif event.button() == Qt.MouseButton.RightButton:
+            self.setCursor(Qt.ClosedHandCursor)
+        elif event.button() == Qt.RightButton:
             self.context_menu_requested.emit(self.mapToScene(event.pos()))
         else:
             super().mousePressEvent(event)
@@ -185,9 +201,9 @@ class SingleGraphicsView(QGraphicsView):
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton:
+        if event.button() == Qt.MiddleButton:
             self._panning = False
-            self.setCursor(Qt.CursorShape.ArrowCursor)
+            self.setCursor(Qt.ArrowCursor)
         else:
             super().mouseReleaseEvent(event)
 
@@ -236,7 +252,7 @@ class ComparisonWorkspace(QWidget):
 
         # Thin divider
         div = QFrame()
-        div.setFrameShape(QFrame.Shape.VLine)
+        div.setFrameShape(QFrame.VLine)
         div.setStyleSheet("background-color: #E2E8F0; max-width: 1px; border: none;")
         split_layout.addWidget(div)
 
@@ -311,17 +327,20 @@ class ComparisonWorkspace(QWidget):
                 self.split_right_view.set_image(img_right)
         elif self._mode == "overlay":
             if _is_valid(self._original_img) and _is_valid(self._processed_img):
-                base = self._original_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-                overlay = self._processed_img.scaled(base.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                overlay = overlay.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+                base = self._original_img.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+                overlay = self._processed_img.scaled(base.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                overlay = overlay.convertToFormat(QImage.Format_ARGB32_Premultiplied)
 
-                blended = QImage(base.size(), QImage.Format.Format_ARGB32_Premultiplied)
+                blended = QImage(base.size(), QImage.Format_ARGB32_Premultiplied)
+                blended.fill(Qt.transparent)
                 painter = QPainter()
                 if base.size().width() > 0 and base.size().height() > 0 and painter.begin(blended):
-                    painter.drawImage(0, 0, base)
-                    painter.setOpacity(self._overlay_opacity)
-                    painter.drawImage(0, 0, overlay)
-                    painter.end()
+                    try:
+                        painter.drawImage(0, 0, base)
+                        painter.setOpacity(self._overlay_opacity)
+                        painter.drawImage(0, 0, overlay)
+                    finally:
+                        painter.end()
                     self.single_view.set_image(blended)
                 else:
                     self.single_view.set_image(self._processed_img)
@@ -372,7 +391,7 @@ class DocumentViewer(QWidget):
         layout.addWidget(self._top_bar)
 
         # Center Area: Splitter between PDF Filmstrip and Canvas Workspace
-        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._main_splitter = QSplitter(Qt.Horizontal)
 
         # Left Thumbnail Filmstrip
         self._filmstrip_widget = self._build_filmstrip()
@@ -405,25 +424,26 @@ class DocumentViewer(QWidget):
 
     def _build_top_bar(self) -> QWidget:
         bar = QWidget()
-        bar.setFixedHeight(36)
+        bar.setFixedHeight(42)
         bar.setStyleSheet("""
             background-color: #FFFFFF;
             border-bottom: 1px solid #E2E8F0;
         """)
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setContentsMargins(14, 0, 14, 0)
         layout.setSpacing(8)
 
         # Document Title
         self._doc_name_label = QLabel("No Document")
-        self._doc_name_label.setStyleSheet("font-size: 12px; font-weight: 700; color: #0F172A;")
+        self._doc_name_label.setStyleSheet("font-size: 13px; font-weight: 700; color: #0F172A;")
+        self._doc_name_label.setMaximumWidth(320)
         layout.addWidget(self._doc_name_label)
 
         layout.addStretch()
 
         # Comparison Mode Selector
         comp_label = QLabel("VIEW:")
-        comp_label.setStyleSheet("font-size: 10px; font-weight: 700; color: #64748B; letter-spacing: 0.5px;")
+        comp_label.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748B; letter-spacing: 0.5px;")
         layout.addWidget(comp_label)
 
         self.btn_view_proc = QPushButton("Processed")
@@ -442,26 +462,28 @@ class DocumentViewer(QWidget):
             (self.btn_view_split, "split"),
             (self.btn_view_overlay, "overlay")
         ]:
-            btn.setFixedHeight(24)
-            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.setFixedHeight(28)
+            btn.setCursor(QCursor(Qt.PointingHandCursor))
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
                     border: 1px solid #CBD5E1;
-                    border-radius: 4px;
-                    padding: 2px 10px;
-                    font-size: 11px;
+                    border-radius: 5px;
+                    padding: 3px 12px;
+                    font-size: 12px;
                     font-weight: 500;
                     color: #334155;
+                    min-width: 60px;
                 }
                 QPushButton:hover {
-                    background-color: #F8FAFC;
+                    background-color: #FFF8E9;
+                    border-color: #C18A32;
                     color: #0F172A;
                 }
                 QPushButton:checked {
-                    background-color: #FAF4E6;
-                    border: 1px solid #B08D3A;
-                    color: #785F23;
+                    background-color: #FFF8E9;
+                    border: 1.5px solid #C18A32;
+                    color: #78350F;
                     font-weight: 600;
                 }
             """)
@@ -469,7 +491,7 @@ class DocumentViewer(QWidget):
             layout.addWidget(btn)
 
         # Overlay Opacity Slider
-        self.overlay_slider = QSlider(Qt.Orientation.Horizontal)
+        self.overlay_slider = QSlider(Qt.Horizontal)
         self.overlay_slider.setRange(0, 100)
         self.overlay_slider.setValue(50)
         self.overlay_slider.setFixedWidth(70)
@@ -499,20 +521,20 @@ class DocumentViewer(QWidget):
 
     def _build_filmstrip(self) -> QWidget:
         strip = QWidget()
-        strip.setFixedWidth(130)
+        strip.setFixedWidth(138)
         strip.setStyleSheet("background-color: #F8FAFC; border-right: 1px solid #E2E8F0;")
         strip_layout = QVBoxLayout(strip)
-        strip_layout.setContentsMargins(4, 4, 4, 4)
-        strip_layout.setSpacing(4)
+        strip_layout.setContentsMargins(8, 8, 8, 8)
+        strip_layout.setSpacing(6)
 
         strip_title = QLabel("PAGES")
-        strip_title.setStyleSheet("font-size: 10px; font-weight: 800; color: #64748B; padding: 2px 4px;")
+        strip_title.setStyleSheet("font-size: 10px; font-weight: 800; color: #64748B; padding: 4px 6px; letter-spacing: 0.5px;")
         strip_layout.addWidget(strip_title)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("background: transparent;")
 
         self._thumb_container = QWidget()
@@ -528,11 +550,11 @@ class DocumentViewer(QWidget):
 
     def _build_bottom_bar(self) -> QWidget:
         bar = QWidget()
-        bar.setFixedHeight(34)
+        bar.setFixedHeight(40)
         bar.setStyleSheet("background-color: #FFFFFF; border-top: 1px solid #E2E8F0;")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(5)
 
         # Toggle Filmstrip
         self.btn_thumbs = self._make_tool_btn(Icons.LAYERS, "Toggle Page Thumbnails")
@@ -542,8 +564,7 @@ class DocumentViewer(QWidget):
         layout.addWidget(self._make_vseparator())
 
         # Page navigation controls
-        btn_first = self._make_tool_btn(Icons.PREV_PAGE, "First Page")
-        btn_first.setText("|<")
+        btn_first = self._make_tool_btn(Icons.FIRST_PAGE, "First Page")
         btn_first.clicked.connect(self.first_page)
         layout.addWidget(btn_first)
 
@@ -552,16 +573,15 @@ class DocumentViewer(QWidget):
         layout.addWidget(btn_prev)
 
         self._page_label = QLabel("Page 1 / 1")
-        self._page_label.setStyleSheet("font-size: 11px; font-weight: 600; color: #0F172A; min-width: 75px;")
-        self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_label.setStyleSheet("font-size: 12px; font-weight: 600; color: #0F172A; min-width: 80px;")
+        self._page_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._page_label)
 
         btn_next = self._make_tool_btn(Icons.NEXT_PAGE, "Next Page")
         btn_next.clicked.connect(self.next_page)
         layout.addWidget(btn_next)
 
-        btn_last = self._make_tool_btn(Icons.NEXT_PAGE, "Last Page")
-        btn_last.setText(">|")
+        btn_last = self._make_tool_btn(Icons.LAST_PAGE, "Last Page")
         btn_last.clicked.connect(self.last_page)
         layout.addWidget(btn_last)
 
@@ -574,8 +594,8 @@ class DocumentViewer(QWidget):
         layout.addWidget(zm_out)
 
         self._zoom_label = QLabel("100%")
-        self._zoom_label.setStyleSheet("font-size: 11px; font-weight: 600; color: #475569; min-width: 44px;")
-        self._zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._zoom_label.setStyleSheet("font-size: 12px; font-weight: 600; color: #475569; min-width: 50px;")
+        self._zoom_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._zoom_label)
 
         zm_in = self._make_tool_btn(Icons.ZOOM_IN, "Zoom In (Ctrl++)")
@@ -583,21 +603,25 @@ class DocumentViewer(QWidget):
         layout.addWidget(zm_in)
 
         zm_100 = QPushButton("100%")
-        zm_100.setFixedSize(40, 24)
+        zm_100.setFixedSize(50, 28)
         zm_100.setToolTip("Zoom to Actual Size 100% (Ctrl+1)")
-        zm_100.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        zm_100.setCursor(QCursor(Qt.PointingHandCursor))
         zm_100.setStyleSheet("""
             QPushButton {
                 background: #FFFFFF;
                 border: 1px solid #CBD5E1;
-                border-radius: 3px;
-                font-size: 10px;
+                border-radius: 5px;
+                font-size: 12px;
                 font-weight: 600;
                 color: #334155;
             }
             QPushButton:hover {
-                background-color: #F8FAFC;
+                background-color: #FFF8E9;
+                border-color: #C18A32;
                 color: #0F172A;
+            }
+            QPushButton:pressed {
+                background-color: #F1F5F9;
             }
         """)
         zm_100.clicked.connect(self.zoom_to_actual)
@@ -608,9 +632,9 @@ class DocumentViewer(QWidget):
         layout.addWidget(fit_btn)
 
         fit_w_btn = QPushButton("Fit W")
-        fit_w_btn.setFixedSize(40, 24)
+        fit_w_btn.setFixedSize(48, 28)
         fit_w_btn.setToolTip("Fit to Width")
-        fit_w_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        fit_w_btn.setCursor(QCursor(Qt.PointingHandCursor))
         fit_w_btn.setStyleSheet(zm_100.styleSheet())
         fit_w_btn.clicked.connect(self.fit_to_width)
         layout.addWidget(fit_w_btn)
@@ -631,26 +655,30 @@ class DocumentViewer(QWidget):
         btn = QPushButton()
         btn.setIcon(get_icon(icon_name, "#334155"))
         btn.setIconSize(QSize(16, 16))
-        btn.setFixedSize(26, 26)
+        btn.setFixedSize(28, 28)
         btn.setToolTip(tooltip)
-        btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        btn.setCursor(QCursor(Qt.PointingHandCursor))
         btn.setStyleSheet("""
             QPushButton {
-                background: transparent;
-                border: 1px solid transparent;
-                border-radius: 3px;
+                background: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 5px;
             }
             QPushButton:hover {
-                background-color: #F1F5F9;
-                border-color: #CBD5E1;
+                background-color: #FFF8E9;
+                border-color: #C18A32;
+            }
+            QPushButton:pressed {
+                background-color: #F5EACB;
+                border-color: #A96F20;
             }
         """)
         return btn
 
     def _make_vseparator(self) -> QFrame:
         sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet("background-color: #E2E8F0; max-width: 1px; margin: 4px 2px;")
+        sep.setFrameShape(QFrame.VLine)
+        sep.setStyleSheet("background-color: #E2E8F0; max-width: 1px; margin: 6px 4px; border: none;")
         return sep
 
     # ── Document & Page Loading ───────────────────────────────

@@ -35,7 +35,7 @@ class LayerItem(QWidget):
         layout.addWidget(label, 1)
 
     def _on_toggle(self, state):
-        self.visibility_changed.emit(self._name, state == Qt.CheckState.Checked)
+        self.visibility_changed.emit(self._name, state == Qt.Checked)
 
 
 class LayersPanel(QWidget):

@@ -106,7 +106,7 @@ class EvidenceManagerPage(QWidget):
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._table.setContextMenuPolicy(Qt.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._show_context_menu)
         
         self._table.setStyleSheet(f"""
@@ -211,9 +211,9 @@ class EvidenceManagerPage(QWidget):
             status = item.get("status", "Pending")
             status_item = QTableWidgetItem(status)
             if status == "Verified":
-                status_item.setForeground(Qt.GlobalColor.darkGreen)
+                status_item.setForeground(Qt.darkGreen)
             elif status == "Error":
-                status_item.setForeground(Qt.GlobalColor.darkRed)
+                status_item.setForeground(Qt.darkRed)
             self._table.setItem(row, 5, status_item)
             
             created = item.get("created_at", "")[:16].replace("T", " ")

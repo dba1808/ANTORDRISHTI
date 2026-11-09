@@ -24,20 +24,19 @@ class NewCaseDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("New Case — Antordrishti")
-        self.setMinimumSize(520, 560)
+        self.setMinimumSize(540, 580)
         self.setStyleSheet(f"background-color: {Colors.PANEL};")
 
         self._case = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(Spacing.XXL, Spacing.XL,
-                                  Spacing.XXL, Spacing.XL)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(Spacing.MD)
 
         # Header
         header = QLabel("Create New Forensic Case")
         header.setStyleSheet(
-            f"font-size: 16px; font-weight: 600; color: {Colors.TEXT_PRIMARY};"
+            f"font-size: 17px; font-weight: 700; color: {Colors.TEXT_PRIMARY};"
         )
         layout.addWidget(header)
 
@@ -47,8 +46,8 @@ class NewCaseDialog(QDialog):
 
         # Form
         form = QFormLayout()
-        form.setSpacing(Spacing.SM)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setSpacing(10)
+        form.setLabelAlignment(Qt.AlignRight)
 
         # Case Name
         self._case_name = QLineEdit()

@@ -8,10 +8,43 @@ Usage:
 
 import sys
 import os
+import site
 import logging
 
+# ==============================================================================
+# ENVIRONMENT ISOLATION & CONTAMINATION PREPURGE
+# ==============================================================================
+# Disable user-site packages and conflicting frameworks (e.g., Python 3.9 global site-packages
+# containing incompatible TensorFlow DLLs) to ensure clean execution inside Python 3.12 venv.
+os.environ["PYTHONNOUSERSITE"] = "1"
+os.environ["USE_TF"] = "0"
+os.environ["USE_TORCH"] = "1"
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+site.ENABLE_USER_SITE = False
+
+# Early native runtime initialization:
+# Pre-initialize PyTorch runtime before any conflicting native libraries (such as OpenMP from
+# PaddlePaddle or OpenCV) are loaded into the Windows process space. This prevents WinError 1114
+# during c10.dll dynamic link library initialization.
+try:
+    import torch  # noqa: F401
+except Exception:
+    pass
+
+# Purge foreign Python versions / global AppData paths from sys.path
+sys.path = [
+    p for p in sys.path
+    if "Python39" not in p
+    and "Python310" not in p
+    and "AppData\\Roaming\\Python" not in p
+    and "AppData/Roaming/Python" not in p
+]
+
 # Ensure the application directory is in the path
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+app_dir = os.path.dirname(os.path.abspath(__file__))
+if app_dir not in sys.path:
+    sys.path.insert(0, app_dir)
 
 from app.application import AntordrishtiApp
 from ui.main_window import MainWindow

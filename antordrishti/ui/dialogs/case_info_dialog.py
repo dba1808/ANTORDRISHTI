@@ -22,18 +22,22 @@ class CaseInfoDialog(QDialog):
     def __init__(self, case: Optional[CaseModel] = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Case Information — Antordrishti")
-        self.setMinimumSize(480, 420)
+        self.setMinimumSize(520, 460)
         self.setStyleSheet(f"background-color: {Colors.PANEL};")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(Spacing.XXL, Spacing.XL, Spacing.XXL, Spacing.XL)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(Spacing.MD)
 
         title = QLabel("Case Details")
         title.setStyleSheet(
-            f"font-size: 16px; font-weight: 600; color: {Colors.TEXT_PRIMARY};"
+            f"font-size: 17px; font-weight: 700; color: {Colors.TEXT_PRIMARY};"
         )
         layout.addWidget(title)
+
+        desc = QLabel("Active case context, examiner identification, and organizational tracking.")
+        desc.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_SECONDARY};")
+        layout.addWidget(desc)
         layout.addWidget(Separator())
 
         if case:
@@ -54,7 +58,7 @@ class CaseInfoDialog(QDialog):
             layout.addWidget(desc)
         else:
             no_case = QLabel("No case is currently open.\nCreate a new case from File -> New Case.")
-            no_case.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            no_case.setAlignment(Qt.AlignCenter)
             no_case.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_TERTIARY};")
             layout.addWidget(no_case)
 

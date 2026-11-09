@@ -38,7 +38,7 @@ class ReportsPage(QWidget):
         tb.addStretch()
         layout.addWidget(title_bar)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = QSplitter(Qt.Horizontal)
         splitter.setStyleSheet(f"""
             QSplitter::handle {{
                 background-color: {Border.DEFAULT};
@@ -69,12 +69,12 @@ class ReportsPage(QWidget):
         # Report header
         rpt_title = QLabel("অন্তর্দৃষ্টি  |  ANTORDRISHTI")
         rpt_title.setStyleSheet(f"font-size: 18px; font-weight: 800; color: {Brand.GOLD}; letter-spacing: 1px;")
-        rpt_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rpt_title.setAlignment(Qt.AlignCenter)
         p_layout.addWidget(rpt_title)
 
         rpt_sub = QLabel("QUESTIONED DOCUMENT FORENSIC EXAMINATION & AUTHENTICITY REPORT")
         rpt_sub.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {Text.MUTED}; letter-spacing: 0.8px;")
-        rpt_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rpt_sub.setAlignment(Qt.AlignCenter)
         p_layout.addWidget(rpt_sub)
 
         p_layout.addWidget(Separator())
@@ -138,7 +138,7 @@ class ReportsPage(QWidget):
         # Scrollable sections area
         sec_scroll = QScrollArea()
         sec_scroll.setWidgetResizable(True)
-        sec_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        sec_scroll.setFrameShape(QFrame.NoFrame)
         sec_scroll.setStyleSheet("background: transparent;")
         sec_container = QWidget()
         sec_container_layout = QVBoxLayout(sec_container)

@@ -6,7 +6,9 @@ page rendering, and thumbnail generation.
 
 import os
 import logging
-from typing import Optional, List
+from typing import Optional, List, Dict, Any, Tuple
+
+import numpy as np
 
 from PyQt5.QtGui import QImage
 from PyQt5.QtCore import QSize
@@ -202,7 +204,7 @@ def render_thumbnail(file_path: str, page_num: int = 0,
             scale = thumb_width / max(1.0, rect.width)
             mat = fitz.Matrix(scale, scale)
             pix = page.get_pixmap(matrix=mat, alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888)
+            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
             result = img.copy()
             pdf.close()
             return result
@@ -224,7 +226,7 @@ def _render_image(file_path: str) -> Optional[QImage]:
             with Image.open(file_path) as pil_img:
                 pil_img = pil_img.convert("RGBA")
                 data = pil_img.tobytes("raw", "RGBA")
-                return QImage(data, pil_img.size[0], pil_img.size[1], QImage.Format.Format_RGBA8888).copy()
+                return QImage(data, pil_img.size[0], pil_img.size[1], QImage.Format_RGBA8888).copy()
         return img
     except Exception as e:
         logger.error(f"Failed to render image '{file_path}': {e}")
@@ -247,7 +249,7 @@ def _render_pdf_page(file_path: str, page_num: int = 0,
         pix = page.get_pixmap(matrix=mat, alpha=False)
         img = QImage(
             pix.samples, pix.width, pix.height,
-            pix.stride, QImage.Format.Format_RGB888
+            pix.stride, QImage.Format_RGB888
         )
         result = img.copy()
         pdf.close()
@@ -255,3 +257,174 @@ def _render_pdf_page(file_path: str, page_num: int = 0,
     except Exception as e:
         logger.error(f"Failed to render PDF page {page_num} of '{file_path}': {e}")
         return None
+
+
+def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
+    """Classify a PDF page into one of the 5 canonical forensic categories:
+      1. Native Digital Text
+      2. Scanned Image (detects if pre-existing OCR layer is present)
+      3. Mixed Text and Image
+      4. Empty Page
+      5. Uncertain / Unsupported Page
+
+    Validates extracted character count, word density, vector drawings,
+    and embedded image bounding boxes.
+
+    Returns:
+        Dict with keys:
+          - page_type: canonical category
+          - char_count: int
+          - word_count: int
+          - image_count: int
+          - image_area_ratio: float
+          - has_ocr_layer: bool
+          - native_text: str
+          - word_boxes: List[Dict[str, Any]]
+          - image_boxes: List[Tuple[int, int, int, int]]
+    """
+    default_res = {
+        "page_type": "Uncertain / Unsupported Page",
+        "char_count": 0,
+        "word_count": 0,
+        "image_count": 0,
+        "image_area_ratio": 0.0,
+        "has_ocr_layer": False,
+        "native_text": "",
+        "word_boxes": [],
+        "image_boxes": [],
+    }
+
+    if not is_supported_pdf(file_path) or fitz is None:
+        return default_res
+
+    try:
+        pdf = fitz.open(file_path)
+        if page_num < 0 or page_num >= len(pdf):
+            pdf.close()
+            return default_res
+
+        page = pdf[page_num]
+        rect = page.rect
+        page_area = max(1.0, rect.width * rect.height)
+
+        # 1. Native text extraction
+        text = page.get_text("text") or ""
+        clean_text = text.strip()
+        char_count = len(clean_text)
+        words_data = page.get_text("words") or []
+        word_count = len(words_data)
+
+        # Extract native word boxes (x0, y0, x1, y1, word)
+        word_boxes = []
+        for w in words_data:
+            if len(w) >= 5:
+                x0, y0, x1, y1, word_str = w[0], w[1], w[2], w[3], w[4]
+                word_boxes.append({
+                    "text": str(word_str),
+                    "box": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
+                    "confidence": 100.0,  # Native digital text has 100% digital fidelity
+                    "engine": "Native PDF Text",
+                })
+
+        # 2. Embedded image inspection and bounding boxes
+        images = page.get_images() or []
+        image_count = len(images)
+        total_image_area = 0.0
+        image_boxes = []
+
+        for img_info in images:
+            try:
+                xref = img_info[0]
+                img_rects = page.get_image_rects(xref)
+                for r in img_rects:
+                    total_image_area += (r.width * r.height)
+                    image_boxes.append((int(r.x0), int(r.y0), int(r.width), int(r.height)))
+            except Exception:
+                pass
+
+        image_area_ratio = min(1.0, total_image_area / page_area)
+
+        # Check for vector graphics / paths
+        drawings = []
+        try:
+            drawings = page.get_drawings() or []
+        except Exception:
+            pass
+
+        pdf.close()
+
+        # 3. Canonical Decision Classification Logic
+        has_ocr_layer = False
+
+        if char_count < 15 and image_count == 0 and len(drawings) == 0:
+            page_type = "Empty Page"
+        elif char_count >= 25 and image_count == 0:
+            page_type = "Native Digital Text"
+        elif image_area_ratio >= 0.70:
+            # Page is dominated by a scanned raster image
+            page_type = "Scanned Image"
+            if char_count >= 25:
+                # Scanned image with an underlying text layer (e.g. Acrobat OCR)
+                has_ocr_layer = True
+        elif char_count >= 25 and image_count > 0 and image_area_ratio >= 0.15:
+            # Significant native text AND significant embedded raster images
+            page_type = "Mixed Text and Image"
+        elif char_count >= 25 and image_count > 0 and image_area_ratio < 0.15:
+            # Minor embedded logos/icons with predominant native text
+            page_type = "Native Digital Text"
+        elif char_count < 15 and image_count > 0:
+            page_type = "Scanned Image"
+        elif char_count < 15 and image_count == 0 and len(drawings) > 0:
+            # Vector paths / form lines without text or raster images
+            page_type = "Native Digital Text"
+        else:
+            page_type = "Uncertain / Unsupported Page"
+
+        return {
+            "page_type": page_type,
+            "char_count": char_count,
+            "word_count": word_count,
+            "image_count": image_count,
+            "image_area_ratio": round(image_area_ratio, 3),
+            "has_ocr_layer": has_ocr_layer,
+            "native_text": clean_text,
+            "word_boxes": word_boxes,
+            "image_boxes": image_boxes,
+        }
+
+    except Exception as e:
+        logger.warning(f"PDF page classification error on page {page_num}: {e}")
+        return default_res
+
+
+def render_pdf_page_bgr(file_path: str, page_num: int = 0, dpi: int = 300) -> Optional[np.ndarray]:
+    """Render a single PDF page incrementally to a BGR numpy array at specified DPI.
+
+    Does not load all pages into memory; opens, renders, and closes cleanly.
+    """
+    if fitz is None or not os.path.exists(file_path):
+        return None
+
+    try:
+        import cv2
+        pdf = fitz.open(file_path)
+        if page_num < 0 or page_num >= len(pdf):
+            pdf.close()
+            return None
+
+        page = pdf[page_num]
+        zoom = dpi / 72.0  # 72 points per inch in PDF spec
+        mat = fitz.Matrix(zoom, zoom)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
+
+        arr = np.frombuffer(pix.samples, dtype=np.uint8)
+        arr = arr.reshape(pix.height, pix.width, 3)
+        bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+
+        pdf.close()
+        return bgr
+
+    except Exception as e:
+        logger.error(f"Failed to render PDF page {page_num} at {dpi} DPI: {e}")
+        return None
+

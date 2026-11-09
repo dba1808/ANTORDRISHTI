@@ -19,39 +19,78 @@ from engines.ocr_engine_base import OCREngineBase
 
 logger = logging.getLogger("antordrishti.ocr.tesseract")
 
-# ── Language mapping: Indian language name → Tesseract code ──────────
-# Only maps languages where Tesseract has official tessdata models.
-# Languages without a model are intentionally excluded.
-INDIAN_LANGUAGE_TO_TESS_CODE: Dict[str, str] = {
+# ── Direct language mapping: Indian languages with dedicated Tesseract models ──
+DIRECT_INDIAN_LANGUAGE_TO_TESS: Dict[str, str] = {
     "Assamese": "asm",
     "Bengali": "ben",
+    "Bodo": "bod",
     "Gujarati": "guj",
     "Hindi": "hin",
     "Kannada": "kan",
     "Malayalam": "mal",
-    "Manipuri": "mni",       # Meitei Mayek script
     "Marathi": "mar",
     "Nepali": "nep",
     "Odia": "ori",
     "Punjabi": "pan",
     "Sanskrit": "san",
-    "Santali": "sat",
-    "Sindhi": "snd",         # Arabic/Perso-Arabic script
+    "Sindhi": "snd",
     "Tamil": "tam",
     "Telugu": "tel",
     "Urdu": "urd",
     "English": "eng",
 }
 
-# Reverse mapping for result lookup
-TESS_CODE_TO_LANGUAGE: Dict[str, str] = {v: k for k, v in INDIAN_LANGUAGE_TO_TESS_CODE.items()}
+# Reverse mapping for canonical lookup (strictly direct models)
+TESS_CODE_TO_LANGUAGE: Dict[str, str] = {v: k for k, v in DIRECT_INDIAN_LANGUAGE_TO_TESS.items()}
 
-# Languages that share Devanagari script — Tesseract may use Hindi model as fallback
+# Languages that share script and utilize a related script model as fallback.
+# These are NEVER claimed as verified language-specific models.
+FALLBACK_INDIAN_LANGUAGES: Dict[str, Dict[str, Any]] = {
+    "Dogri": {
+        "fallback_code": "hin",
+        "script": "Devanagari",
+        "model_type": "shared_script_fallback",
+        "limitations": "Recognized using Devanagari script model (hin). Dogri-specific lexical and grammatical modeling is absent.",
+    },
+    "Konkani": {
+        "fallback_code": "hin",
+        "script": "Devanagari",
+        "model_type": "shared_script_fallback",
+        "limitations": "Recognized using Devanagari script model (hin). Konkani-specific vocabulary and dialectal forms are absent.",
+    },
+    "Maithili": {
+        "fallback_code": "hin",
+        "script": "Devanagari",
+        "model_type": "shared_script_fallback",
+        "limitations": "Recognized using Devanagari script model (hin). Maithili-specific morphology and orthography are absent.",
+    },
+    "Kashmiri": {
+        "fallback_code": "urd",
+        "script": "Perso-Arabic",
+        "model_type": "shared_script_fallback",
+        "limitations": "Recognized using Perso-Arabic script model (urd). Kashmiri-specific diacritical marks (e.g. ٚ , ٛ , ؠ) are not natively modeled.",
+    },
+    "Manipuri": {
+        "fallback_code": "ben",
+        "script": "Bengali",
+        "model_type": "shared_script_fallback",
+        "limitations": "Manipuri (Meitei) written in Eastern Nagari / Bengali script recognized via Bengali model. Meitei Mayek script model is not installed.",
+    },
+    "Santali": {
+        "fallback_code": "hin",
+        "script": "Devanagari",
+        "model_type": "shared_script_fallback",
+        "limitations": "Santali written in Devanagari recognized via Devanagari model. Ol Chiki script model is not installed.",
+    },
+}
+
+# Backward compatibility aliases
+INDIAN_LANGUAGE_TO_TESS_CODE: Dict[str, str] = dict(DIRECT_INDIAN_LANGUAGE_TO_TESS)
+for k, v in FALLBACK_INDIAN_LANGUAGES.items():
+    INDIAN_LANGUAGE_TO_TESS_CODE[k] = v["fallback_code"]
+
 DEVANAGARI_FALLBACK_LANGUAGES: Dict[str, str] = {
-    "Konkani": "hin",     # No dedicated Tesseract model; use Hindi/Devanagari
-    "Maithili": "hin",
-    "Bodo": "hin",
-    "Dogri": "hin",
+    k: v["fallback_code"] for k, v in FALLBACK_INDIAN_LANGUAGES.items()
 }
 
 
@@ -135,6 +174,20 @@ class TesseractEngine(OCREngineBase):
         self._check_availability()
         return bool(self._available)
 
+    def supports_language(self, lang_code: str) -> bool:
+        """Check if a specific language code or Indian language name is supported."""
+        self._check_availability()
+        if not self._available:
+            return False
+        # Direct check in installed tessdata codes
+        if lang_code in self._installed_langs:
+            return True
+        # Check by language name
+        tess_code = self.get_tess_code_for_language(lang_code)
+        if tess_code and tess_code in self._installed_langs:
+            return True
+        return super().supports_language(lang_code)
+
     def supported_languages(self) -> Dict[str, str]:
         """Return only Indian languages whose tessdata is actually installed."""
         self._check_availability()
@@ -143,16 +196,16 @@ class TesseractEngine(OCREngineBase):
 
         result: Dict[str, str] = {}
 
-        # Direct-model languages
-        for lang_name, tess_code in INDIAN_LANGUAGE_TO_TESS_CODE.items():
+        # Direct-model languages with verified language-specific support
+        for lang_name, tess_code in DIRECT_INDIAN_LANGUAGE_TO_TESS.items():
             if tess_code in self._installed_langs:
                 result[tess_code] = lang_name
 
-        # Fallback languages (Devanagari via Hindi model)
-        if "hin" in self._installed_langs:
-            for lang_name, fallback_code in DEVANAGARI_FALLBACK_LANGUAGES.items():
-                # Use a prefixed code to distinguish
-                result[f"hin_as_{lang_name.lower()}"] = f"{lang_name} (via Hindi model)"
+        # Fallback languages (Shared-script fallback via Devanagari/Bengali/Urdu)
+        for lang_name, fb_info in FALLBACK_INDIAN_LANGUAGES.items():
+            fb_code = fb_info["fallback_code"]
+            if fb_code in self._installed_langs:
+                result[f"{fb_code}_as_{lang_name.lower()}"] = f"{lang_name} ({fb_info['model_type']})"
 
         return result
 
@@ -164,29 +217,64 @@ class TesseractEngine(OCREngineBase):
         self._check_availability()
 
         # Direct mapping
-        if language_name in INDIAN_LANGUAGE_TO_TESS_CODE:
-            code = INDIAN_LANGUAGE_TO_TESS_CODE[language_name]
+        if language_name in DIRECT_INDIAN_LANGUAGE_TO_TESS:
+            code = DIRECT_INDIAN_LANGUAGE_TO_TESS[language_name]
             if code in self._installed_langs:
                 return code
 
         # Fallback mapping
-        if language_name in DEVANAGARI_FALLBACK_LANGUAGES:
-            code = DEVANAGARI_FALLBACK_LANGUAGES[language_name]
+        if language_name in FALLBACK_INDIAN_LANGUAGES:
+            code = FALLBACK_INDIAN_LANGUAGES[language_name]["fallback_code"]
             if code in self._installed_langs:
                 return code
 
         return None
 
+    def get_language_support_info(self, language_name: str) -> Dict[str, Any]:
+        """Return forensic support classification and limitations for a language."""
+        self._check_availability()
+        if language_name in DIRECT_INDIAN_LANGUAGE_TO_TESS:
+            code = DIRECT_INDIAN_LANGUAGE_TO_TESS[language_name]
+            installed = code in self._installed_langs
+            return {
+                "language": language_name,
+                "tess_code": code,
+                "status": "Verified language-specific OCR" if installed else "Model not installed",
+                "model_type": "direct",
+                "is_fallback": False,
+                "limitations": "Dedicated language model and lexical dictionary verified on disk." if installed else "Missing .traineddata file.",
+            }
+        elif language_name in FALLBACK_INDIAN_LANGUAGES:
+            fb = FALLBACK_INDIAN_LANGUAGES[language_name]
+            installed = fb["fallback_code"] in self._installed_langs
+            return {
+                "language": language_name,
+                "tess_code": fb["fallback_code"],
+                "status": "Shared-script fallback" if installed else "Fallback script model not installed",
+                "model_type": "shared_script_fallback",
+                "is_fallback": True,
+                "script": fb["script"],
+                "limitations": fb["limitations"],
+            }
+        return {
+            "language": language_name,
+            "tess_code": "",
+            "status": "Unsupported",
+            "model_type": "none",
+            "is_fallback": False,
+            "limitations": "No direct or fallback model registered for this language.",
+        }
+
     def get_installed_indian_languages(self) -> List[str]:
         """Return list of Indian language names with installed models."""
         self._check_availability()
         names = []
-        for lang_name, tess_code in INDIAN_LANGUAGE_TO_TESS_CODE.items():
+        for lang_name, tess_code in DIRECT_INDIAN_LANGUAGE_TO_TESS.items():
             if tess_code in self._installed_langs:
                 names.append(lang_name)
-        for lang_name in DEVANAGARI_FALLBACK_LANGUAGES:
-            if DEVANAGARI_FALLBACK_LANGUAGES[lang_name] in self._installed_langs:
-                names.append(f"{lang_name} (fallback)")
+        for lang_name, fb_info in FALLBACK_INDIAN_LANGUAGES.items():
+            if fb_info["fallback_code"] in self._installed_langs:
+                names.append(f"{lang_name} (shared-script fallback)")
         return names
 
     def recognize(self, image: np.ndarray, lang_code: str = "",

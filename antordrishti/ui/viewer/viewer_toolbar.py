@@ -17,11 +17,11 @@ class ViewerToolbar(QToolBar):
 
     def __init__(self, parent=None):
         super().__init__("Viewer Tools", parent)
-        self.setOrientation(Qt.Orientation.Vertical)
+        self.setOrientation(Qt.Vertical)
         self.setMovable(False)
         self.setIconSize(QSize(18, 18))
         self.setFixedWidth(32)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly)  # type: ignore[arg-type]
 
         tools = [
             ("Select", Icons.SELECT, "Select tool"),

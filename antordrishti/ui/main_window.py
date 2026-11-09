@@ -6,6 +6,7 @@ Tab-based document workspace, command palette, case management, and workspace re
 
 import os
 import logging
+from datetime import datetime
 
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QSplitter,
@@ -13,14 +14,14 @@ from PyQt5.QtWidgets import (
     QShortcut, QLabel, QPushButton, QFrame
 )
 from PyQt5.QtCore import Qt, QSize, QTimer
-from PyQt5.QtGui import QIcon, QImage, QKeySequence
+from PyQt5.QtGui import QIcon, QImage, QKeySequence, QCursor
 
 from app.constants import (
     APP_TITLE, NavPage, AppStatus,
     ALL_FILTER, IMAGE_FILTER, PDF_FILTER
 )
 from app.theme import Colors, Sizes
-from app.resources import Icons
+from app.resources import Icons, get_icon
 
 from ui.menu_bar import MenuBarManager
 from ui.toolbar import MainToolbar
@@ -115,8 +116,20 @@ class MainWindow(QMainWindow):
         central_layout.setContentsMargins(0, 0, 0, 0)
         central_layout.setSpacing(0)
 
-        # Main splitter
-        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        # Main splitter (with visible, draggable handles)
+        self._main_splitter = QSplitter(Qt.Horizontal)
+        self._main_splitter.setHandleWidth(6)
+        self._main_splitter.setChildrenCollapsible(False)
+        self._main_splitter.setStyleSheet("""
+            QSplitter::handle:horizontal {
+                background-color: #F1F5F9;
+                border-left: 1px solid #CBD5E1;
+                border-right: 1px solid #CBD5E1;
+            }
+            QSplitter::handle:horizontal:hover {
+                background-color: #C18A32;
+            }
+        """)
 
         # Navigation panel
         self._nav_panel = NavigationPanel()
@@ -144,31 +157,32 @@ class MainWindow(QMainWindow):
             }}
             QTabBar::tab {{
                 background-color: #F1F5F9;
-                border: 1px solid {Colors.BORDER};
+                border: 1px solid #CBD5E1;
                 border-bottom: none;
-                padding: 6px 16px;
-                margin-right: 2px;
-                font-size: 12px;
+                padding: 8px 20px;
+                margin-right: 3px;
+                font-size: 13px;
                 color: {Colors.TEXT_SECONDARY};
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                min-width: 80px;
-                max-width: 200px;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                min-width: 95px;
+                max-width: 240px;
             }}
             QTabBar::tab:selected {{
-                background-color: {Colors.PANEL};
+                background-color: #FFFFFF;
                 color: {Colors.TEXT_PRIMARY};
                 font-weight: 600;
-                border-bottom: 2px solid #B08D3A;
+                border-bottom: 3px solid #C18A32;
             }}
             QTabBar::tab:hover:!selected {{
-                background-color: {Colors.HOVER};
+                background-color: #E2E8F0;
                 color: {Colors.TEXT_PRIMARY};
             }}
             QTabBar::close-button {{
                 image: none;
                 subcontrol-position: right;
                 padding: 2px;
+                margin-left: 4px;
             }}
             QTabBar::close-button:hover {{
                 background-color: #FEE2E2;
@@ -202,7 +216,7 @@ class MainWindow(QMainWindow):
         self._main_splitter.setStretchFactor(0, 0)  # nav fixed
         self._main_splitter.setStretchFactor(1, 1)  # workspace stretches
         self._main_splitter.setStretchFactor(2, 0)  # inspector fixed
-        self._main_splitter.setSizes([Sizes.NAV_WIDTH, 820, Sizes.INSPECTOR_WIDTH])
+        self._main_splitter.setSizes([Sizes.NAV_WIDTH, 1100, 330])
 
         central_layout.addWidget(self._main_splitter)
         self.setCentralWidget(central)
@@ -351,7 +365,7 @@ class MainWindow(QMainWindow):
     def _build_current_document_bar(self) -> QFrame:
         """Create the visible active evidence/document indicator."""
         bar = QFrame()
-        bar.setFixedHeight(56)
+        bar.setFixedHeight(62)
         bar.setStyleSheet("""
             QFrame {
                 background-color: #FFFFFF;
@@ -360,25 +374,25 @@ class MainWindow(QMainWindow):
         """)
 
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 6, 16, 6)
-        layout.setSpacing(12)
+        layout.setContentsMargins(18, 8, 18, 8)
+        layout.setSpacing(14)
 
         # Left Info Stack
         info_col = QVBoxLayout()
         info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(2)
+        info_col.setSpacing(3)
 
         # Kicker row
         kicker_row = QHBoxLayout()
         kicker_row.setSpacing(8)
         self._context_kicker = QLabel("CURRENT EVIDENCE")
-        self._context_kicker.setStyleSheet("font-size: 9px; font-weight: 800; color: #94A3B8; letter-spacing: 0.8px;")
+        self._context_kicker.setStyleSheet("font-size: 10px; font-weight: 800; color: #94A3B8; letter-spacing: 0.8px;")
         kicker_row.addWidget(self._context_kicker)
         self._evidence_id_badge = QLabel("")
         self._evidence_id_badge.setStyleSheet("""
-            font-size: 10px; font-weight: 700; color: #785F23;
-            background-color: #FAF4E6; border: 1px solid #F5EACB;
-            border-radius: 3px; padding: 1px 6px;
+            font-size: 11px; font-weight: 700; color: #78350F;
+            background-color: #FFF8E9; border: 1px solid #C18A32;
+            border-radius: 4px; padding: 2px 8px;
         """)
         self._evidence_id_badge.setVisible(False)
         kicker_row.addWidget(self._evidence_id_badge)
@@ -390,18 +404,18 @@ class MainWindow(QMainWindow):
         main_row.setSpacing(10)
 
         self._context_main = QLabel("No document loaded")
-        self._context_main.setStyleSheet("font-size: 13px; font-weight: 700; color: #0F172A;")
+        self._context_main.setStyleSheet("font-size: 14px; font-weight: 700; color: #0F172A;")
         main_row.addWidget(self._context_main)
 
         self._doc_meta_label = QLabel("Open an image or PDF to begin examination.")
-        self._doc_meta_label.setStyleSheet("font-size: 11px; color: #64748B; font-weight: 400;")
+        self._doc_meta_label.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 400;")
         main_row.addWidget(self._doc_meta_label)
 
         self._integrity_badge = QLabel("")
         self._integrity_badge.setStyleSheet("""
-            font-size: 10px; font-weight: 600; color: #16A34A;
+            font-size: 11px; font-weight: 600; color: #16A34A;
             background-color: #DCFCE7; border: 1px solid #BBF7D0;
-            border-radius: 3px; padding: 1px 6px;
+            border-radius: 4px; padding: 2px 8px;
         """)
         self._integrity_badge.setVisible(False)
         main_row.addWidget(self._integrity_badge)
@@ -413,24 +427,54 @@ class MainWindow(QMainWindow):
 
         # Action Buttons
         self._btn_context_open_img = QPushButton("Open Image")
-        self._btn_context_open_img.setFixedHeight(28)
+        self._btn_context_open_img.setFixedHeight(32)
+        self._btn_context_open_img.setStyleSheet("""
+            QPushButton {
+                background-color: #0F172A;
+                color: #FFFFFF;
+                border: 2px solid #000000;
+                border-radius: 6px;
+                padding: 4px 14px;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover {
+                background-color: #1E293B;
+                border-color: #B08D3A;
+            }
+        """)
         self._btn_context_open_img.clicked.connect(self._on_import_image)
         layout.addWidget(self._btn_context_open_img)
 
         self._btn_context_open_pdf = QPushButton("Open PDF")
-        self._btn_context_open_pdf.setFixedHeight(28)
+        self._btn_context_open_pdf.setFixedHeight(32)
+        self._btn_context_open_pdf.setStyleSheet("""
+            QPushButton {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 6px;
+                padding: 4px 14px;
+                font-size: 12px;
+                font-weight: 500;
+                color: #0F172A;
+            }
+            QPushButton:hover {
+                background-color: #F8FAFC;
+                border-color: #94A3B8;
+            }
+        """)
         self._btn_context_open_pdf.clicked.connect(self._on_import_pdf)
         layout.addWidget(self._btn_context_open_pdf)
 
         self._btn_context_change = QPushButton("Change Document")
-        self._btn_context_change.setFixedHeight(28)
+        self._btn_context_change.setFixedHeight(32)
         self._btn_context_change.setStyleSheet("""
             QPushButton {
                 background-color: #FFFFFF;
                 border: 1px solid #CBD5E1;
-                border-radius: 4px;
-                padding: 4px 12px;
-                font-size: 11px;
+                border-radius: 6px;
+                padding: 4px 14px;
+                font-size: 12px;
                 font-weight: 500;
                 color: #0F172A;
             }
@@ -443,22 +487,25 @@ class MainWindow(QMainWindow):
         self._btn_context_change.setVisible(False)
         layout.addWidget(self._btn_context_change)
 
-        self._btn_context_close = QPushButton("×")
+        self._btn_context_close = QPushButton()
+        self._btn_context_close.setIcon(get_icon(Icons.CLOSE, color="#334155"))
+        self._btn_context_close.setIconSize(QSize(16, 16))
         self._btn_context_close.setToolTip("Close current document")
-        self._btn_context_close.setFixedSize(28, 28)
+        self._btn_context_close.setFixedSize(32, 32)
+        self._btn_context_close.setCursor(QCursor(Qt.PointingHandCursor))
         self._btn_context_close.setStyleSheet("""
             QPushButton {
-                background-color: transparent;
+                background-color: #FFFFFF;
                 border: 1px solid #CBD5E1;
-                border-radius: 4px;
-                font-size: 14px;
-                font-weight: 700;
-                color: #64748B;
+                border-radius: 6px;
             }
             QPushButton:hover {
                 background-color: #FEE2E2;
-                border-color: #FCA5A5;
-                color: #DC2626;
+                border-color: #F87171;
+            }
+            QPushButton:pressed {
+                background-color: #FECACA;
+                border-color: #EF4444;
             }
         """)
         self._btn_context_close.clicked.connect(self._on_close_document)

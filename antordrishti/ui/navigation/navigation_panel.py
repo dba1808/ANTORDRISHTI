@@ -21,35 +21,35 @@ class QuickAccessCard(QPushButton):
 
     def __init__(self, title: str, subtitle: str, icon_name: str, parent=None):
         super().__init__(parent)
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setFixedHeight(46)
-        self.setIcon(get_icon(icon_name, "#B08D3A"))
+        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setFixedHeight(48)
+        self.setIcon(get_icon(icon_name, "#A77B35"))
         self.setIconSize(QSize(18, 18))
         self.setText(f" {title}\n  {subtitle}")
         self.setStyleSheet("""
             QPushButton {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 4px;
+                background-color: #F5F7FA;
+                border: 1px solid #D5DCE5;
+                border-radius: 5px;
                 text-align: left;
-                padding: 4px 10px;
-                font-size: 11px;
+                padding: 5px 12px;
+                font-size: 12px;
                 font-weight: 600;
-                color: #0F172A;
+                color: #202B3C;
             }
             QPushButton:hover {
-                background-color: #FAF4E6;
-                border: 1px solid #B08D3A;
-                color: #785F23;
+                background-color: #F8F3E9;
+                border: 1px solid #A77B35;
+                color: #202B3C;
             }
             QPushButton:pressed {
-                background-color: #F5EACB;
+                background-color: #F4F0E7;
             }
         """)
 
 
 class NavItem(QPushButton):
-    """Single navigation item with icon, dark charcoal text, and gold indicator on selection."""
+    """Single navigation item with icon, dark charcoal text, and restrained muted bronze indicator on selection."""
 
     def __init__(self, page_id: str, display_text: str, icon_name: str, parent=None):
         super().__init__(parent)
@@ -57,39 +57,42 @@ class NavItem(QPushButton):
         self.display_text = display_text
         self.icon_name = icon_name
 
-        self.setText(display_text)
-        self.setIcon(get_icon(icon_name, "#475569"))
+        self.setText(f"  {display_text}")
+        self.setIcon(get_icon(icon_name, "#64748B"))
         self.setIconSize(QSize(16, 16))
         self.setCheckable(True)
         self.setFixedHeight(36)
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setStyleSheet(self._make_style())
         self.toggled.connect(self._on_toggled)
 
     def _on_toggled(self, checked: bool):
-        color = "#B08D3A" if checked else "#475569"
+        color = "#A77B35" if checked else "#64748B"
         self.setIcon(get_icon(self.icon_name, color))
 
     def _make_style(self):
         return """
             QPushButton {
                 background: transparent;
-                border: none;
-                border-left: 3px solid transparent;
+                border: 1px solid transparent;
+                border-radius: 5px;
                 text-align: left;
-                padding: 0 12px 0 12px;
-                font-size: 12px;
+                padding: 0 12px;
+                margin: 1px 8px;
+                font-size: 13px;
                 font-weight: 500;
-                color: #334155;
+                color: #202B3C;
             }
             QPushButton:hover {
-                background-color: #F1F5F9;
-                color: #0F172A;
+                background-color: #F5F7FA;
+                border: 1px solid #E5E9EF;
+                color: #202B3C;
             }
             QPushButton:checked {
-                background-color: #FAF4E6;
-                border-left: 3px solid #B08D3A;
-                color: #0F172A;
+                background-color: #F4F0E7;
+                border: 1px solid #D5DCE5;
+                border-left: 3.5px solid #A77B35;
+                color: #202B3C;
                 font-weight: 600;
             }
         """
@@ -104,11 +107,11 @@ class NavigationPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(230)
+        self.setFixedWidth(236)
         self.setStyleSheet("""
             NavigationPanel {
                 background-color: #FFFFFF;
-                border-right: 1px solid #E2E8F0;
+                border-right: 1px solid #D5DCE5;
             }
         """)
 
@@ -118,27 +121,27 @@ class NavigationPanel(QWidget):
 
         # ── App Branding Header ───────────────────────────────
         brand = QWidget()
-        brand.setFixedHeight(68)
+        brand.setFixedHeight(74)
         brand.setStyleSheet("""
             background-color: #FFFFFF;
-            border-bottom: 1px solid #F1F5F9;
+            border-bottom: 1px solid #E5E9EF;
         """)
         brand_layout = QVBoxLayout(brand)
-        brand_layout.setContentsMargins(16, 12, 16, 8)
-        brand_layout.setSpacing(2)
+        brand_layout.setContentsMargins(16, 14, 16, 10)
+        brand_layout.setSpacing(3)
 
         app_title = QLabel("অন্তর্দৃষ্টি | ANTORDRISHTI")
         app_title.setStyleSheet("""
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 800;
-            color: #0F172A;
+            color: #202B3C;
             letter-spacing: 0.8px;
         """)
         brand_layout.addWidget(app_title)
 
         app_sub = QLabel("Document Forensic & Authenticity Suite")
         app_sub.setStyleSheet("""
-            font-size: 9px;
+            font-size: 10px;
             color: #64748B;
             font-weight: 500;
             letter-spacing: 0.4px;
@@ -151,18 +154,19 @@ class NavigationPanel(QWidget):
         quick_sec = QWidget()
         quick_sec.setStyleSheet("""
             background-color: #FFFFFF;
-            border-bottom: 1px solid #F1F5F9;
+            border-bottom: 1px solid #E5E9EF;
         """)
         quick_layout = QVBoxLayout(quick_sec)
-        quick_layout.setContentsMargins(12, 8, 12, 8)
+        quick_layout.setContentsMargins(12, 10, 12, 10)
         quick_layout.setSpacing(6)
 
         sec_title = QLabel("ADD EVIDENCE")
         sec_title.setStyleSheet("""
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 700;
-            color: #94A3B8;
+            color: #64748B;
             letter-spacing: 0.8px;
+            padding-left: 2px;
         """)
         quick_layout.addWidget(sec_title)
 
@@ -179,8 +183,8 @@ class NavigationPanel(QWidget):
         # ── Grouped Navigation Items ──────────────────────────
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -224,17 +228,17 @@ class NavigationPanel(QWidget):
         for grp_idx, (group_name, items) in enumerate(groups):
             if grp_idx > 0:
                 sep = QFrame()
-                sep.setFrameShape(QFrame.Shape.HLine)
-                sep.setStyleSheet("background-color: #F1F5F9; max-height: 1px; margin: 6px 12px; border: none;")
+                sep.setFrameShape(QFrame.HLine)
+                sep.setStyleSheet("background-color: #E5E9EF; max-height: 1px; margin: 8px 14px; border: none;")
                 self._nav_layout.addWidget(sep)
 
             lbl = QLabel(group_name)
             lbl.setStyleSheet("""
-                font-size: 9px;
+                font-size: 11px;
                 font-weight: 700;
-                color: #94A3B8;
+                color: #64748B;
                 letter-spacing: 0.8px;
-                padding: 6px 14px 2px 14px;
+                padding: 10px 16px 4px 16px;
             """)
             self._nav_layout.addWidget(lbl)
 

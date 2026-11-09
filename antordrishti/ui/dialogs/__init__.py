@@ -5,6 +5,7 @@ from ui.dialogs.document_info_dialog import DocumentInfoDialog
 from ui.dialogs.export_dialog import ExportDialog
 from ui.dialogs.case_history_dialog import CaseHistoryDialog
 from ui.dialogs.command_palette import CommandPalette
+from ui.dialogs.indic_ocr_setup_dialog import IndicOCRSetupDialog
 
 __all__ = [
     "AboutDialog",
@@ -14,4 +15,5 @@ __all__ = [
     "ExportDialog",
     "CaseHistoryDialog",
     "CommandPalette",
+    "IndicOCRSetupDialog",
 ]

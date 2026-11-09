@@ -19,18 +19,22 @@ class ExportDialog(QDialog):
     def __init__(self, export_type: str = "Report", parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Export {export_type} — Antordrishti")
-        self.setMinimumSize(460, 360)
+        self.setMinimumSize(480, 380)
         self.setStyleSheet(f"background-color: {Colors.PANEL};")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(Spacing.XXL, Spacing.XL, Spacing.XXL, Spacing.XL)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(Spacing.MD)
 
         title = QLabel(f"Export {export_type}")
         title.setStyleSheet(
-            f"font-size: 16px; font-weight: 600; color: {Colors.TEXT_PRIMARY};"
+            f"font-size: 17px; font-weight: 700; color: {Colors.TEXT_PRIMARY};"
         )
         layout.addWidget(title)
+
+        desc = QLabel(f"Configure export format and evidentiary records for this {export_type.lower()}.")
+        desc.setStyleSheet(f"font-size: 12px; color: {Colors.TEXT_SECONDARY};")
+        layout.addWidget(desc)
         layout.addWidget(Separator())
 
         layout.addWidget(SectionLabel("Format"))
