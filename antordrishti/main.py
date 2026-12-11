@@ -24,13 +24,24 @@ os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 site.ENABLE_USER_SITE = False
 
 # Early native runtime initialization:
-# Pre-initialize PyTorch runtime before any conflicting native libraries (such as OpenMP from
-# PaddlePaddle or OpenCV) are loaded into the Windows process space. This prevents WinError 1114
-# during c10.dll dynamic link library initialization.
+# Preload System32 MSVC C++ runtime before PyQt5/Qt5\bin can bind an older bundled
+# msvcp140.dll, preventing [WinError 1114] during lazy PyTorch (c10.dll) initialization.
+_TORCH_PRELOAD_ERROR = ""
+if sys.platform == "win32":
+    try:
+        import ctypes
+        _sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        for _dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"):
+            _dll_path = os.path.join(_sys32, _dll)
+            if os.path.isfile(_dll_path):
+                ctypes.WinDLL(_dll_path)
+    except Exception as _crt_exc:
+        _TORCH_PRELOAD_ERROR = f"Windows CRT preload warning: {_crt_exc}"
+
 try:
     import torch  # noqa: F401
-except Exception:
-    pass
+except Exception as _torch_exc:
+    _TORCH_PRELOAD_ERROR = f"PyTorch runtime preload failed: {_torch_exc}"
 
 # Purge foreign Python versions / global AppData paths from sys.path
 sys.path = [

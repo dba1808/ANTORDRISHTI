@@ -132,6 +132,9 @@ class OCRWorker(QThread):
         engine_name: str = "",
         language_hint: str = "",
         mode: str = "printed",
+        case_id: str = "",
+        evidence_id: str = "",
+        request_generation: Optional[int] = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -140,6 +143,22 @@ class OCRWorker(QThread):
         self._language_hint = language_hint.strip()
         self._mode = mode.lower() if mode else "printed"
         self._cancelled = False
+        self._case_id = case_id
+        self._evidence_id = evidence_id
+        self._request_generation = request_generation
+        try:
+            from services.app_state import get_app_state
+            st = get_app_state()
+            if self._request_generation is None:
+                self._request_generation = st.generation
+            ctx = st.context
+            if not self._case_id and ctx and ctx.case:
+                self._case_id = ctx.case.case_id
+            if not self._evidence_id and ctx and ctx.evidence:
+                self._evidence_id = ctx.evidence.evidence_id
+        except Exception:
+            if self._request_generation is None:
+                self._request_generation = 0
 
     def cancel(self):
         """Request cancellation of the processing."""
@@ -155,9 +174,13 @@ class OCRWorker(QThread):
             result.document_mode = self._mode
             result.examination_started = datetime.now().isoformat()
 
-            # ── Step 1: Calculate evidence hash ──────────────
+            # ── Step 1: Calculate or reuse evidence hash ─────
             self.step_started.emit("Calculating evidence hash")
-            sha256, _ = calculate_hashes(self._file_path)
+            try:
+                from services.app_state import get_app_state
+                sha256, _ = get_app_state().get_cached_hashes(self._file_path)
+            except Exception:
+                sha256, _ = calculate_hashes(self._file_path)
             result.original_sha256 = sha256
             self.step_completed.emit("Calculating evidence hash")
 
@@ -224,21 +247,29 @@ class OCRWorker(QThread):
                 primary = ocr_manager.get_primary_engine()
                 result.ocr_engine_used = primary.name() if primary else "None"
 
-            # ── Step 5: Save to Database ─────────────────────
+            # ── Step 5: Save to Database (strictly keyed to snapshot identity) ──
+            setattr(result, "_request_generation", self._request_generation)
+            setattr(result, "_saved_by_worker", False)
             try:
-                from services.db_service import get_db
-                db = get_db()
                 from services.app_state import get_app_state
-                ctx = get_app_state().context
-
-                evidence_id = ctx.evidence.evidence_id if ctx and ctx.has_document and ctx.evidence else None
-                case_id = ctx.case.case_id if ctx and ctx.has_document and ctx.case else None
-
-                if case_id is not None and evidence_id is not None:
-                    db.save_ocr_result(case_id, evidence_id, result)
+                st = get_app_state()
+                same_session = (
+                    self._request_generation is None
+                    or st.generation == self._request_generation
+                    or (
+                        st.context.has_document
+                        and st.context.document is not None
+                        and st.context.document.file_path == self._file_path
+                    )
+                )
+                if not self._cancelled and same_session and self._case_id and self._evidence_id:
+                    from services.db_service import get_db
+                    db = get_db()
+                    if db.save_ocr_result(self._case_id, self._evidence_id, result):
+                        setattr(result, "_saved_by_worker", True)
                     db.add_processing_history(
-                        case_id,
-                        evidence_id,
+                        self._case_id,
+                        self._evidence_id,
                         f"OCR ({self._mode.capitalize()})",
                         {
                             "engine": result.ocr_engine_used,
@@ -264,14 +295,19 @@ class OCRWorker(QThread):
         elif is_supported_pdf(self._file_path):
             if fitz is None:
                 return 0
+            pdf = None
             try:
                 pdf = fitz.open(self._file_path)
-                count = len(pdf)
-                pdf.close()
-                return count
+                return len(pdf)
             except Exception as e:
                 logger.error(f"Error opening PDF: {e}")
                 return 0
+            finally:
+                if pdf is not None:
+                    try:
+                        pdf.close()
+                    except Exception:
+                        pass
         return 0
 
     def _process_page_incremental(
@@ -360,6 +396,7 @@ class OCRWorker(QThread):
         candidates = []
         detected_script = "Unknown"
 
+        detected_scripts_list: List[str] = []
         # Check if examiner selected a manual language override
         manual_lang = self._language_hint
         if manual_lang and manual_lang != "Auto-Detect":
@@ -375,12 +412,18 @@ class OCRWorker(QThread):
             script_result.confidence = 100.0
             page_result.script_result = script_result
         else:
-            # Automatic Broad Pass to identify script
+            # Automatic Broad Pass to identify script(s)
             broad_result = ocr_manager.recognize_auto(processed, script_hint="")
             broad_text = broad_result.get("text", "")
             script_result = detect_script(broad_text)
             detected_script = script_result.script
-            candidates = SCRIPT_TO_LANGUAGES.get(detected_script, [])
+            detected_scripts_list = [detected_script] if detected_script != "Unknown" else []
+            for alt in getattr(script_result, "alternatives", []):
+                alt_s = alt.get("script", "")
+                if alt_s and alt_s not in detected_scripts_list and alt.get("confidence", 0) >= 8.0:
+                    detected_scripts_list.append(alt_s)
+
+            candidates = list(SCRIPT_TO_LANGUAGES.get(detected_script, []))
 
             if detected_script == "Latin" and broad_result.get("confidence", 0) < 60:
                 candidates = [
@@ -419,25 +462,95 @@ class OCRWorker(QThread):
             else:
                 engine_target = self._engine_name
 
+        # If mixed-script document detected (2+ scripts >=8%) and Tesseract is selected or fallback,
+        # also run a combined multi-script Tesseract pass so Latin/Devanagari/Bengali aren't collapsed to one.
+        if (not manual_lang or manual_lang == "Auto-Detect") and len(detected_scripts_list) >= 2:
+            try:
+                from engines.tesseract_engine import TesseractEngine
+                tess_eng = next((e for e in ocr_manager.available_engines if isinstance(e, TesseractEngine)), None)
+                if tess_eng is not None:
+                    script_to_tess = {
+                        "Latin": "eng", "Bengali": "ben", "Devanagari": "hin",
+                        "Gujarati": "guj", "Gurmukhi": "pan", "Kannada": "kan",
+                        "Malayalam": "mal", "Odia": "ori", "Tamil": "tam",
+                        "Telugu": "tel", "Perso-Arabic": "urd",
+                    }
+                    multi_codes = [script_to_tess[s] for s in detected_scripts_list if s in script_to_tess]
+                    multi_codes = [c for i, c in enumerate(multi_codes) if c not in multi_codes[:i] and c in tess_eng._installed_langs]
+                    if len(multi_codes) >= 2:
+                        m_res = tess_eng.recognize_multi_lang(processed, multi_codes)
+                        m_text = m_res.get("text", "").strip()
+                        m_conf = float(m_res.get("confidence", 0.0))
+                        if m_text:
+                            ocr_runs.append(OCRRunRecord(
+                                engine=m_res.get("engine", "Tesseract OCR"),
+                                language_model="+".join(multi_codes),
+                                preprocessing_variant="Multi-Script Combined",
+                                confidence=m_conf,
+                                text=m_text,
+                                status="Success",
+                            ))
+                            best_ocr_result = m_res
+                            best_score = m_conf if len(m_text) > 3 else m_conf * 0.5
+                            best_lang_candidate = "+".join(detected_scripts_list)
+            except Exception as mx_err:
+                logger.debug(f"Mixed-script multi-lang notice: {mx_err}")
+
+        # Avoid executing IndicOCR or identical Tesseract fallback codes redundantly across shared-script candidates
+        indic_ran_for_page = False
+        executed_eng_codes = set()
+        seen_errors: List[str] = []
+
         for candidate in candidates:
             if self._cancelled:
                 break
 
-            # Run engines
             if engine_target:
+                matched_eng = None
                 for eng in ocr_manager.available_engines:
                     if eng.name() == engine_target or engine_target in eng.name():
-                        cand_res = eng.recognize(processed, lang_code=candidate)
-                        cand_results = [cand_res]
+                        matched_eng = eng
                         break
+                if matched_eng is not None:
+                    if matched_eng.name() == "IndicOCR":
+                        if indic_ran_for_page:
+                            continue
+                        indic_ran_for_page = True
+                        cand_res = matched_eng.recognize(processed, lang_code=candidate)
+                    elif hasattr(matched_eng, "get_tess_code_for_language"):
+                        eff_code = matched_eng.get_tess_code_for_language(candidate) or candidate
+                        sig = (matched_eng.name(), eff_code)
+                        if sig in executed_eng_codes:
+                            continue
+                        executed_eng_codes.add(sig)
+                        cand_res = matched_eng.recognize(processed, lang_code=eff_code)
+                    else:
+                        cand_res = matched_eng.recognize(processed, lang_code=candidate)
+                    cand_results = [cand_res]
                 else:
                     cand_results = ocr_manager.run_dual_engine(processed, language_name=candidate)
             else:
-                cand_results = ocr_manager.run_dual_engine(processed, language_name=candidate)
+                if indic_ran_for_page:
+                    # Only run unique Tesseract codes left in candidates (IndicOCR already transcribed page once)
+                    from engines.tesseract_engine import TesseractEngine, INDIAN_LANGUAGE_TO_TESS_CODE, DEVANAGARI_FALLBACK_LANGUAGES
+                    tess_code = INDIAN_LANGUAGE_TO_TESS_CODE.get(candidate) or DEVANAGARI_FALLBACK_LANGUAGES.get(candidate)
+                    tess_eng = next((e for e in ocr_manager.available_engines if isinstance(e, TesseractEngine)), None)
+                    if tess_eng is None or not tess_code or (tess_eng.name(), tess_code) in executed_eng_codes:
+                        continue
+                    executed_eng_codes.add((tess_eng.name(), tess_code))
+                    cand_results = [tess_eng.recognize(processed, lang_code=tess_code)]
+                else:
+                    cand_results = ocr_manager.run_dual_engine(processed, language_name=candidate)
+                    indic_ran_for_page = any(r.get("engine") == "IndicOCR" for r in cand_results) or any(
+                        "IndicOCR" in fc for r in cand_results for fc in r.get("fallback_chain", [])
+                    )
 
             for cand_result in cand_results:
                 conf = cand_result.get("confidence", 0.0)
                 text_content = cand_result.get("text", "").strip()
+                err_msg = cand_result.get("error", "").strip()
+                if err_msg and err_msg not in seen_errors:
+                    seen_errors.append(err_msg)
                 score = conf if len(text_content) > 3 else conf * 0.5
 
                 eng_name = cand_result.get("engine", "Unknown")
@@ -447,10 +560,10 @@ class OCRWorker(QThread):
                     preprocessing_variant="Adaptive",
                     confidence=conf,
                     text=text_content,
-                    status="Success" if text_content else "Empty"
+                    status="Success" if text_content else ("Error" if err_msg else "Empty")
                 ))
 
-                if score > best_score:
+                if score > best_score and (text_content or not best_ocr_result.get("text")):
                     best_score = score
                     best_ocr_result = cand_result
                     best_lang_candidate = candidate
@@ -472,8 +585,13 @@ class OCRWorker(QThread):
                 "word_regions": [],
                 "engine": "None",
                 "lang_code": "",
-                "error": "No text extracted by installed OCR engines."
+                "error": "; ".join(seen_errors) if seen_errors else "No text extracted by installed OCR engines."
             }
+
+        if not best_ocr_result.get("text", "").strip() and seen_errors and not best_ocr_result.get("error"):
+            best_ocr_result["error"] = "; ".join(seen_errors)
+        if not best_ocr_result.get("text", "").strip() and best_ocr_result.get("error"):
+            page_result.error = best_ocr_result.get("error", "")
 
         # Normalize text and assemble page result
         raw_text = best_ocr_result.get("text", "")
@@ -510,7 +628,7 @@ class OCRWorker(QThread):
 
         if ocr_runs:
             consensus_result = ocr_manager.calculate_consensus(
-                [{"text": r.text, "confidence": r.confidence} for r in ocr_runs]
+                [{"text": r.text, "confidence": r.confidence, "engine": r.engine} for r in ocr_runs]
             )
             page_result.engine_comparison_results = consensus_result
 
@@ -663,8 +781,10 @@ class OCRWorker(QThread):
             full_img = self._load_single_page_image(page_idx)
             if full_img is not None and full_img.size > 0:
                 h_img, w_img = full_img.shape[:2]
-                scale_x = w_img / 595.0
-                scale_y = h_img / 842.0
+                pt_w = float(pdf_class_info.get("page_width") or 595.0)
+                pt_h = float(pdf_class_info.get("page_height") or 842.0)
+                scale_x = w_img / max(1.0, pt_w)
+                scale_y = h_img / max(1.0, pt_h)
 
                 for idx, ibox in enumerate(image_boxes):
                     ix, iy, iw, ih = ibox
@@ -936,4 +1056,63 @@ def export_ocr_result_text(result: OCRDocumentResult, output_path: str) -> bool:
         return True
     except Exception as e:
         logger.error(f"Failed to export OCR text: {e}")
+        return False
+
+
+def export_ocr_result_json(result: OCRDocumentResult, output_path: str) -> bool:
+    """Export complete OCR & language identification record to JSON."""
+    import json
+    try:
+        payload = {
+            "file_name": result.file_name,
+            "file_path": result.file_path,
+            "original_sha256": result.original_sha256,
+            "integrity_sha256": result.integrity_sha256,
+            "document_mode": result.document_mode,
+            "total_pages": result.total_pages,
+            "overall_language": result.overall_language,
+            "overall_confidence": result.overall_confidence,
+            "overall_confidence_level": result.overall_confidence_level,
+            "overall_script": result.overall_script,
+            "is_multi_language": result.is_multi_language,
+            "detected_languages": list(result.detected_languages),
+            "ocr_engine_used": result.ocr_engine_used,
+            "processing_time_seconds": result.processing_time_seconds,
+            "examination_started": result.examination_started,
+            "examination_completed": result.examination_completed,
+            "total_text": result.total_text,
+            "pages": [
+                {
+                    "page_number": p.page_number,
+                    "classification": p.page_classification,
+                    "ocr_engine_used": p.ocr_engine_used,
+                    "ocr_model_used": p.ocr_model_used,
+                    "ocr_confidence": p.ocr_confidence,
+                    "script": p.script_result.script if p.script_result else "Unknown",
+                    "language": p.language_result.language if p.language_result else "Unknown",
+                    "raw_text": p.raw_text,
+                    "normalized_text": p.normalized_text,
+                    "examiner_edited_text": p.examiner_edited_text,
+                    "error": p.error,
+                    "regions": [
+                        {
+                            "region_id": r.region_id,
+                            "text": r.text,
+                            "confidence": r.confidence,
+                            "box": list(r.box),
+                            "script": r.script,
+                            "language": r.language,
+                            "language_status": r.language_status,
+                        }
+                        for r in p.word_regions
+                    ],
+                }
+                for p in result.page_results
+            ],
+        }
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        logger.error(f"Failed to export OCR JSON: {e}")
         return False

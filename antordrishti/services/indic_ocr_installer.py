@@ -5,6 +5,8 @@ and state management for Bodhan AI IndicOCR (PP-DocLayoutV3 + Qwen3.5-0.8B).
 """
 
 import os
+import json
+import struct
 import shutil
 import tempfile
 import logging
@@ -18,12 +20,14 @@ logger = logging.getLogger("antordrishti.ocr.indic_installer")
 class IndicOCRState(Enum):
     NOT_INSTALLED = "Not Installed"
     DOWNLOADING = "Downloading Model Weights"
+    DOWNLOAD_FAILED = "Download Failed"
+    DOWNLOADED = "Downloaded (Pending Verification)"
     INSTALLING_DEPENDENCIES = "Verifying Dependencies"
     VERIFYING_FILES = "Verifying File Integrity"
-    LOADING = "Validating Model Load"
-    READY = "Ready"
     FAILED = "Installation Failed"
     CORRUPTED = "Corrupted or Incomplete"
+    READY = "Ready"
+    LOADING = "Validating Model Load"
 
 
 # Required files for the HuggingFace Transformers / IndicBlockOCR pipeline
@@ -103,36 +107,79 @@ class IndicOCRInstaller:
             self._state = IndicOCRState.NOT_INSTALLED
             return self._state
 
-        # Check required files
+        # Check required files (existence + readable JSON)
         weights_ocr_dir = os.path.join(self._target_dir, "weights", "ocr")
         direct_ocr_dir = self._target_dir
 
         check_dir = weights_ocr_dir if os.path.exists(weights_ocr_dir) else direct_ocr_dir
 
         missing = []
+        invalid_json = []
+        permission_err = ""
         for f in REQUIRED_OCR_FILES:
-            if not os.path.exists(os.path.join(check_dir, f)):
+            fpath = os.path.join(check_dir, f)
+            if not os.path.exists(fpath):
                 missing.append(f)
+            else:
+                try:
+                    with open(fpath, "r", encoding="utf-8") as fp:
+                        json.load(fp)
+                except PermissionError as pe:
+                    permission_err = str(pe)
+                except Exception:
+                    invalid_json.append(f)
 
-        # Check safetensors weight file
+        # Check safetensors / bin weight file
         weight_found = False
+        corrupt_weight = False
         for fname in ["model.safetensors", "model-00001-of-00001.safetensors", "pytorch_model.bin"]:
             wpath = os.path.join(check_dir, fname)
-            if os.path.exists(wpath) and os.path.getsize(wpath) > 100_000_000:
-                weight_found = True
-                break
+            if os.path.exists(wpath):
+                fsize = os.path.getsize(wpath)
+                if fsize > 100_000_000:
+                    if fname.endswith(".safetensors"):
+                        try:
+                            with open(wpath, "rb") as wf:
+                                hdr = wf.read(8)
+                                if len(hdr) == 8:
+                                    hdr_len = struct.unpack("<Q", hdr)[0]
+                                    if 8 + hdr_len <= fsize:
+                                        weight_found = True
+                                        break
+                                    corrupt_weight = True
+                        except PermissionError as pe:
+                            permission_err = permission_err or str(pe)
+                        except Exception:
+                            corrupt_weight = True
+                    else:
+                        weight_found = True
+                        break
+                else:
+                    corrupt_weight = True
 
-        if not weight_found and not missing:
+        if permission_err and not missing and not invalid_json and not corrupt_weight:
+            self._state = IndicOCRState.FAILED
+            self._error_message = f"Access denied reading local IndicOCR files: {permission_err}"
+            return self._state
+
+        if (not weight_found or corrupt_weight) and not missing and not invalid_json:
             self._state = IndicOCRState.CORRUPTED
             self._error_message = "Configuration files found but model weight safetensors are missing or incomplete."
             return self._state
 
-        if missing and weight_found:
+        if (missing or invalid_json) and (weight_found or corrupt_weight or len(missing) < len(REQUIRED_OCR_FILES)):
             self._state = IndicOCRState.CORRUPTED
-            self._error_message = f"Missing configuration files: {', '.join(missing)}"
+            parts = []
+            if missing:
+                parts.append(f"Missing configuration files: {', '.join(missing)}")
+            if invalid_json:
+                parts.append(f"Unreadable JSON configuration files: {', '.join(invalid_json)}")
+            if corrupt_weight and not weight_found:
+                parts.append("model weight safetensors are missing or incomplete")
+            self._error_message = "; ".join(parts)
             return self._state
 
-        if weight_found and not missing:
+        if weight_found and not missing and not invalid_json:
             self._state = IndicOCRState.READY
             self._error_message = ""
             return self._state
@@ -170,22 +217,27 @@ class IndicOCRInstaller:
         if progress_cb:
             progress_cb("Verifying source model files...", 20)
 
-        # Determine if source has weights/ocr subfolder or is direct
-        source_ocr = os.path.join(source_dir, "weights", "ocr") if os.path.exists(os.path.join(source_dir, "weights", "ocr")) else source_dir
-
-        for f in REQUIRED_OCR_FILES:
-            if not os.path.exists(os.path.join(source_ocr, f)):
+        # Validate source files + weights using the exact same verifier (prevents fake READY)
+        prev_target = self._target_dir
+        self._target_dir = source_dir
+        st = self._refresh_state()
+        if st != IndicOCRState.READY:
+            self._target_dir = prev_target
+            if st == IndicOCRState.NOT_INSTALLED:
                 self._state = IndicOCRState.CORRUPTED
-                self._error_message = f"Invalid source model folder. Missing: {f}"
-                return False
+                self._error_message = "Invalid source model folder: required OCR files or weights missing."
+            return False
 
         if progress_cb:
             progress_cb("Linking local model files...", 50)
 
         try:
             # Save configuration path
-            from PyQt5.QtCore import QSettings
-            QSettings("Antordrishti", "Antordrishti").setValue("ocr/indic_ocr_path", source_dir)
+            try:
+                from PyQt5.QtCore import QSettings
+                QSettings("Antordrishti", "Antordrishti").setValue("ocr/indic_ocr_path", source_dir)
+            except Exception:
+                pass
             self._target_dir = source_dir
 
             if progress_cb:
@@ -193,10 +245,11 @@ class IndicOCRInstaller:
 
             self._state = IndicOCRState.READY
             if progress_cb:
-                progress_cb("IndicOCR is installed and ready.", 100)
+                progress_cb("IndicOCR files verified and installed.", 100)
             return True
 
         except Exception as e:
+            self._target_dir = prev_target
             self._state = IndicOCRState.FAILED
             self._error_message = f"Failed to register local model: {e}"
             return False
@@ -238,8 +291,7 @@ class IndicOCRInstaller:
         if progress_cb:
             progress_cb("Connecting to Hugging Face (bodhan-ai/indic-ocr)...", 25)
 
-        tmp_dir = os.path.join(tempfile.gettempdir(), "antordrishti_indic_download")
-        os.makedirs(tmp_dir, exist_ok=True)
+        tmp_dir = tempfile.mkdtemp(prefix="antordrishti_indic_")
 
         try:
             from huggingface_hub import snapshot_download
@@ -259,16 +311,27 @@ class IndicOCRInstaller:
 
             if self._is_cancelled:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-                self._state = IndicOCRState.NOT_INSTALLED
+                self._refresh_state()
                 self._error_message = "Installation cancelled by examiner."
                 return False
 
-            # Step 4: Verification
-            self._state = IndicOCRState.VERIFYING_FILES
+            self._state = IndicOCRState.DOWNLOADED
             if progress_cb:
-                progress_cb("Verifying model files and safetensors integrity...", 85)
+                progress_cb("Verifying model files and safetensors integrity...", 80)
 
-            # Atomic copy to destination
+            # Verify staged download BEFORE touching target_dir (never clobber a working model)
+            self._state = IndicOCRState.VERIFYING_FILES
+            staging_verifier = IndicOCRInstaller(target_dir=downloaded_path)
+            if staging_verifier.state != IndicOCRState.READY:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                self._refresh_state()
+                self._state = IndicOCRState.CORRUPTED
+                self._error_message = (
+                    f"Downloaded files incomplete or invalid: {staging_verifier.error_message}"
+                )
+                return False
+
+            # Safe copy from verified staging to target destination
             os.makedirs(self._target_dir, exist_ok=True)
             for item in os.listdir(downloaded_path):
                 s = os.path.join(downloaded_path, item)
@@ -286,10 +349,9 @@ class IndicOCRInstaller:
                 if progress_cb:
                     progress_cb("IndicOCR installation complete and verified.", 100)
                 return True
-            else:
-                self._state = IndicOCRState.CORRUPTED
-                self._error_message = "Downloaded files failed verification check."
-                return False
+            self._state = IndicOCRState.CORRUPTED
+            self._error_message = "Installed files failed verification check."
+            return False
 
         except Exception as e:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -303,7 +365,7 @@ class IndicOCRInstaller:
                 )
             else:
                 self._error_message = f"Download failed: {err_str}"
-            self._state = IndicOCRState.FAILED
+            self._state = IndicOCRState.DOWNLOAD_FAILED
             logger.error(f"IndicOCR download error: {e}")
             return False
 

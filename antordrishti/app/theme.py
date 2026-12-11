@@ -1,92 +1,99 @@
 """
 Antordrishti Theme Configuration
-Centralized color palette, font configuration, and spacing constants.
-Light / White Forensic Workstation Aesthetic with Restrained Gold Accents.
+Centralized color palette, typography tokens, and spacing constants.
+Institutional Digital Forensic Workstation Design System.
 """
 
 
 class Colors:
-    """Application color palette — professional light forensic theme."""
+    """Application color palette — clinical, institutional digital forensic workstation."""
 
     # Backgrounds
-    BACKGROUND = "#F5F7FA"
-    CANVAS = "#FFFFFF"
-    PANEL = "#FFFFFF"
-    PANEL_ALT = "#F5F7FA"
-    HOVER = "#F5F7FA"
-    SELECTED = "#F4F0E7"
-    PRESSED = "#F8F3E9"
+    BACKGROUND = "#F3F6F8"       # Primary window canvas
+    CANVAS = "#FFFFFF"           # White document/card surface
+    PANEL = "#FFFFFF"            # White surface container
+    PANEL_ALT = "#F8FAFC"        # Subtle inset / table header surface
+    HOVER = "#F8FAFC"            # Subtle hover background
+    SELECTED = "#E8F5F4"         # Soft teal selected background
+    PRESSED = "#D1EDE8"          # Pressed background
 
-    # Borders & Separators (Subtle & clean, eliminating harsh 2px black boxes)
-    BORDER = "#D5DCE5"
-    BORDER_LIGHT = "#E5E9EF"
-    BORDER_DARK = "#CBD5E1"
-    BORDER_FOCUS = "#A77B35"
-    SEPARATOR = "#E5E9EF"
+    # Borders & Separators
+    BORDER = "#DCE3E8"           # Outer card / structural divider
+    BORDER_LIGHT = "#E8EEF3"     # Inner row / subtle divider
+    BORDER_DARK = "#CBD5E1"      # Dashed dropzone / stronger edge
+    BORDER_FOCUS = "#229D91"     # Focus border (Institutional Teal)
+    SEPARATOR = "#DCE3E8"        # Separator line
 
-    # Text (Dark Charcoal hierarchy)
-    TEXT_PRIMARY = "#202B3C"
-    TEXT_SECONDARY = "#64748B"
-    TEXT_TERTIARY = "#94A3B8"
-    TEXT_DISABLED = "#CBD5E1"
-    TEXT_INVERSE = "#FFFFFF"
+    # Text Hierarchy
+    TEXT_PRIMARY = "#17212D"     # Graphite / Deep Charcoal
+    TEXT_SECONDARY = "#4A5568"   # Secondary body / metadata text
+    TEXT_TERTIARY = "#71808E"    # Muted uppercase labels / hints
+    TEXT_DISABLED = "#CBD5E1"    # Disabled text
+    TEXT_INVERSE = "#FFFFFF"     # White text on dark/accent
 
-    # Restrained Forensic Muted Bronze / Gold Accent System
-    ACCENT = "#A77B35"
-    ACCENT_GOLD = "#A77B35"
-    ACCENT_HOVER = "#896126"
-    ACCENT_LIGHT = "#F8F3E9"
-    ACCENT_SUBTLE = "#F4F0E7"
-    ACCENT_DARK = "#78350F"
+    # Accent System — Institutional Forensic Workstation
+    PRIMARY_ACCENT = "#229D91"   # Primary institutional teal
+    SECONDARY_ACCENT = "#78C8C2" # Soft teal secondary accent
+    TINT_BORDER = "#B8E2DE"      # Soft teal tint border
+    DARK_HEADER = "#17212D"      # Graphite dark header
+    WARNING_ACCENT = "#92400E"   # Amber warning text
+    CRITICAL_ALERT = "#991B1B"   # Red critical alert text
 
-    # Navigation
-    NAV_INDICATOR = "#A77B35"
-    NAV_SELECTED_BG = "#F4F0E7"
+    # Semantic Status Indicators
+    SUCCESS = "#065F46"          # Verified / green text
+    SUCCESS_LIGHT = "#ECFDF5"    # Verified green tint
+    SUCCESS_BORDER = "#A7F3D0"   # Verified green border
+    WARNING = "#92400E"          # Flagged / warning text
+    WARNING_LIGHT = "#FFFBEB"    # Warning tint
+    WARNING_BORDER = "#FDE68A"   # Warning border
+    ERROR = "#991B1B"            # Danger / mismatch text
+    ERROR_LIGHT = "#FEF2F2"      # Danger tint
+    ERROR_BORDER = "#FECACA"     # Danger border
+    INFO = "#229D91"             # Teal info
+    INFO_LIGHT = "#E8F5F4"       # Light teal tint
 
-    # Status Indicators (Forensic Precision)
-    SUCCESS = "#16A34A"
-    SUCCESS_LIGHT = "#DCFCE7"
-    WARNING = "#D97706"
-    WARNING_LIGHT = "#FEF3C7"
-    ERROR = "#DC2626"
-    ERROR_LIGHT = "#FEE2E2"
-    INFO = "#2563EB"
-    INFO_LIGHT = "#EFF6FF"
+    # Forensic Evidence States
+    EVIDENCE_ORIGINAL = "#229D91"
+    EVIDENCE_WORKING = "#92400E"
+    EVIDENCE_FINDING = "#991B1B"
+    EVIDENCE_VERIFIED = "#065F46"
 
-    # Evidence States
-    EVIDENCE_ORIGINAL = "#2563EB"
-    EVIDENCE_WORKING = "#D97706"
-    EVIDENCE_FINDING = "#DC2626"
-    EVIDENCE_VERIFIED = "#16A34A"
-
-    # Toolbar & Menus
-    TOOLBAR_BG = "#FFFFFF"
-    TOOLBAR_BORDER = "#E2E8F0"
-
-    # Status Bar
-    STATUSBAR_BG = "#F8FAFC"
-    STATUSBAR_BORDER = "#E2E8F0"
+    # Navigation & Indicator Tokens
+    NAV_INDICATOR = "#229D91"
+    NAV_SELECTED_BG = "#E8F5F4"
 
     # Backward compatibility aliases
-    ACCENT_TEAL = "#B08D3A"
-    ACCENT_TEAL_LIGHT = "#FAF4E6"
+    ACCENT = "#229D91"
+    ACCENT_GOLD = "#92400E"
+    ACCENT_HOVER = "#1B7E74"
+    ACCENT_LIGHT = "#E8F5F4"
+    ACCENT_SUBTLE = "#F8FAFC"
+    ACCENT_DARK = "#17212D"
+    ACCENT_TEAL = "#229D91"
+    ACCENT_TEAL_LIGHT = "#E8F5F4"
+
+    TOOLBAR_BG = "#FFFFFF"
+    TOOLBAR_BORDER = "#DCE3E8"
+    STATUSBAR_BG = "#F3F6F8"
+    STATUSBAR_BORDER = "#DCE3E8"
 
 
 class Fonts:
-    """Font configuration."""
+    """Font configuration with native Indic / OpenType support."""
 
     FAMILY = "Segoe UI"
-    FALLBACK = "Arial"
+    FAMILIES = ["Segoe UI", "Nirmala UI", "Mangal", "Arial", "sans-serif"]
+    FALLBACK = '"Nirmala UI", Arial, sans-serif'
     FAMILY_MONO = "Consolas"
-    FALLBACK_MONO = "Courier New"
+    FALLBACK_MONO = "Cascadia Code"
 
-    # Sizes (px) — increased by +1 to +2 for improved readability and alignment
+    # Sizes (px)
     SIZE_TITLE = 20
-    SIZE_HEADING = 18
+    SIZE_HEADING = 17
     SIZE_SUBHEADING = 15
-    SIZE_BODY = 14
-    SIZE_SMALL = 13
-    SIZE_TINY = 12
+    SIZE_BODY = 13
+    SIZE_SMALL = 12
+    SIZE_TINY = 11
 
     # Weights
     WEIGHT_NORMAL = "normal"
@@ -125,12 +132,12 @@ class Sizes:
     ICON_XL = 28
 
     # Toolbar
-    TOOLBAR_HEIGHT = 46
-    TOOLBAR_ICON = 18
+    TOOLBAR_HEIGHT = 42
+    TOOLBAR_ICON = 16
 
     # Navigation
-    NAV_WIDTH = 240
-    NAV_ITEM_HEIGHT = 38
+    NAV_WIDTH = 224
+    NAV_ITEM_HEIGHT = 34
     NAV_INDICATOR_WIDTH = 3
 
     # Inspector
@@ -139,51 +146,60 @@ class Sizes:
     # Buttons
     BUTTON_HEIGHT = 34
     BUTTON_HEIGHT_SM = 28
-    BUTTON_RADIUS = 6
+    BUTTON_RADIUS = 5
 
     # Inputs
     INPUT_HEIGHT = 34
     COMBO_HEIGHT = 34
 
     # Scrollbar
-    SCROLLBAR_WIDTH = 9
+    SCROLLBAR_WIDTH = 8
 
     # Status bar
-    STATUSBAR_HEIGHT = 32
+    STATUSBAR_HEIGHT = 28
 
 
 class Bg:
     WHITE = "#FFFFFF"
     PRIMARY = "#FFFFFF"
-    SECONDARY = "#F5F7FA"
+    SECONDARY = "#F8FAFC"
     INPUT = "#FFFFFF"
     CARD = "#FFFFFF"
-    HOVER = "#F5F7FA"
-    SELECTED = "#F4F0E7"
+    HOVER = "#F8FAFC"
+    SELECTED = "#E8F5F4"
 
 
 class Border:
-    DEFAULT = "#D5DCE5"
-    SUBTLE = "#E5E9EF"
-    LIGHT = "#E5E9EF"
+    DEFAULT = "#DCE3E8"
+    SUBTLE = "#E8EEF3"
+    LIGHT = "#E8EEF3"
     DARK = "#CBD5E1"
-    FOCUS = "#A77B35"
-    HOVER = "#A77B35"
-    BOLD = "#202B3C"
-    GOLD = "#A77B35"
-    GOLD_SHADOW = "#E5E9EF"
+    FOCUS = "#229D91"
+    HOVER = "#229D91"
+    BOLD = "#17212D"
+    TEAL = "#229D91"
+    GOLD = "#92400E"
+    GOLD_SHADOW = "#E8EEF3"
 
 
 class Text:
-    PRIMARY = "#202B3C"
-    SECONDARY = "#64748B"
-    MUTED = "#94A3B8"
-    TERTIARY = "#94A3B8"
+    PRIMARY = "#17212D"
+    SECONDARY = "#4A5568"
+    MUTED = "#71808E"
+    TERTIARY = "#71808E"
     INVERSE = "#FFFFFF"
+    ACCENT = "#229D91"
 
 
 class Brand:
-    GOLD = "#A77B35"
-    GOLD_LIGHT = "#F8F3E9"
-    GOLD_HOVER = "#896126"
-    GOLD_DARK = "#78350F"
+    TEAL = "#229D91"
+    TEAL_LIGHT = "#E8F5F4"
+    TEAL_HOVER = "#1B7E74"
+    TEAL_DARK = "#17212D"
+    GRAPHITE = "#17212D"
+    AMBER = "#92400E"
+    RED = "#991B1B"
+    GOLD = "#229D91"
+    GOLD_LIGHT = "#E8F5F4"
+    GOLD_HOVER = "#1B7E74"
+    GOLD_DARK = "#17212D"

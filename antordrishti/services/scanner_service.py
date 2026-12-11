@@ -227,19 +227,36 @@ class WIAScanner:
             if progress_callback:
                 progress_callback(25, "Scanning document...")
 
-            # Perform the scan
+            # Perform WIA transfer as BMP to temp path, then convert cleanly to requested format
             image = item.Transfer(WIA_FORMAT_BMP)
 
             if progress_callback:
-                progress_callback(75, "Saving scanned image...")
+                progress_callback(75, "Converting and saving scanned image...")
 
-            # Save to file
-            ext = "tiff" if settings.output_format.upper() == "TIFF" else "png"
+            req_fmt = (settings.output_format or "PNG").upper()
+            ext = "tiff" if req_fmt == "TIFF" else ("jpg" if req_fmt in ("JPG", "JPEG") else "png")
+            os.makedirs(settings.output_dir, exist_ok=True)
             timestamp = time.strftime("%Y%m%d_%H%M%S")
             filename = f"scan_{timestamp}_{uuid.uuid4().hex[:6]}.{ext}"
             filepath = os.path.join(settings.output_dir, filename)
 
-            image.SaveFile(filepath)
+            import tempfile
+            fd, tmp_bmp = tempfile.mkstemp(prefix="antordrishti_wia_", suffix=".bmp")
+            os.close(fd)
+            try:
+                image.SaveFile(tmp_bmp)
+                from PIL import Image
+                with Image.open(tmp_bmp) as pil_img:
+                    if ext == "jpg" and pil_img.mode in ("RGBA", "P", "LA"):
+                        pil_img = pil_img.convert("RGB")
+                    save_fmt = "TIFF" if ext == "tiff" else ("JPEG" if ext == "jpg" else "PNG")
+                    pil_img.save(filepath, format=save_fmt)
+            finally:
+                try:
+                    if os.path.exists(tmp_bmp):
+                        os.remove(tmp_bmp)
+                except Exception:
+                    pass
 
             result.success = True
             result.file_paths.append(filepath)
@@ -284,6 +301,22 @@ class IPScanner:
         except ImportError:
             logger.warning("requests library not available for IP scanner.")
 
+    @staticmethod
+    def _validate_host(host: str) -> str:
+        """Validate IPv4/IPv6 literal or clean hostname to block URL/SSRF injection."""
+        import ipaddress
+        import re
+        h = (host or "").strip()
+        if not h or any(c in h for c in ("/", "\\", "@", "?", "#", " ", "\r", "\n")):
+            raise ValueError(f"Invalid scanner host/IP: {host!r}")
+        try:
+            ipaddress.ip_address(h.strip("[]"))
+            return h
+        except ValueError:
+            if not re.match(r"^[A-Za-z0-9._-]{1,253}$", h):
+                raise ValueError(f"Invalid scanner hostname: {host!r}")
+            return h
+
     def test_connection(self, ip_address: str, port: int = 443) -> Dict[str, Any]:
         """Test connection to an IP scanner and retrieve its capabilities."""
         result = {"connected": False, "name": "", "capabilities": {}, "error": ""}
@@ -292,20 +325,25 @@ class IPScanner:
             result["error"] = "HTTP client not available."
             return result
 
-        # Try eSCL (AirScan) endpoint first
+        try:
+            clean_host = self._validate_host(ip_address)
+        except ValueError as ve:
+            result["error"] = str(ve)
+            return result
+
         escl_endpoints = [
-            f"https://{ip_address}:{port}/eSCL/ScannerCapabilities",
-            f"http://{ip_address}:{port}/eSCL/ScannerCapabilities",
-            f"http://{ip_address}/eSCL/ScannerCapabilities",
-            f"https://{ip_address}/eSCL/ScannerCapabilities",
+            f"https://{clean_host}:{port}/eSCL/ScannerCapabilities",
+            f"http://{clean_host}:{port}/eSCL/ScannerCapabilities",
+            f"http://{clean_host}/eSCL/ScannerCapabilities",
+            f"https://{clean_host}/eSCL/ScannerCapabilities",
         ]
 
         for url in escl_endpoints:
             try:
-                resp = self._session.get(url, verify=False, timeout=5)
+                resp = self._session.get(url, verify=True, allow_redirects=False, timeout=5)
                 if resp.status_code == 200:
                     result["connected"] = True
-                    result["name"] = f"eSCL Scanner @ {ip_address}"
+                    result["name"] = f"eSCL Scanner @ {clean_host}"
                     result["capabilities"] = self._parse_escl_capabilities(resp.text)
                     logger.info(f"eSCL scanner found at {url}")
                     return result
@@ -314,26 +352,29 @@ class IPScanner:
 
         # Try generic HTTP health check
         try:
-            resp = self._session.get(f"http://{ip_address}/", verify=False, timeout=5)
+            resp = self._session.get(f"http://{clean_host}/", verify=True, allow_redirects=False, timeout=5)
             if resp.status_code in (200, 301, 302):
                 result["connected"] = True
-                result["name"] = f"HTTP Scanner @ {ip_address}"
+                result["name"] = f"HTTP Scanner @ {clean_host}"
                 return result
         except Exception:
             pass
 
-        result["error"] = f"Could not connect to scanner at {ip_address}:{port}"
+        result["error"] = f"Could not connect to scanner at {clean_host}:{port}"
         return result
 
     def _parse_escl_capabilities(self, xml_text: str) -> Dict[str, Any]:
-        """Parse eSCL ScannerCapabilities XML response."""
+        """Parse eSCL ScannerCapabilities XML safely with size & DTD/ENTITY rejection."""
         caps = {"color_modes": [], "resolutions": [], "sources": []}
         try:
+            if not xml_text or len(xml_text) > 2 * 1024 * 1024:
+                return caps
+            low = xml_text.lower()
+            if "<!doctype" in low or "<!entity" in low:
+                logger.warning("Rejected eSCL XML containing DOCTYPE/ENTITY declaration.")
+                return caps
             import xml.etree.ElementTree as ET
             root = ET.fromstring(xml_text)
-            # Namespace handling for eSCL
-            ns = {"scan": "http://schemas.hp.com/imaging/escl/2011/05/03"}
-
             for elem in root.iter():
                 tag = elem.tag.split("}")[-1] if "}" in elem.tag else elem.tag
                 if tag == "ColorMode" and elem.text:
@@ -399,16 +440,18 @@ class IPScanner:
     <pwg:DocumentFormat>image/png</pwg:DocumentFormat>
 </scan:ScanSettings>"""
 
+            clean_host = self._validate_host(ip_address)
             # Submit scan job
             base_urls = [
-                f"https://{ip_address}:{port}",
-                f"http://{ip_address}:{port}",
-                f"http://{ip_address}",
+                f"https://{clean_host}:{port}",
+                f"http://{clean_host}:{port}",
+                f"http://{clean_host}",
             ]
 
             if progress_callback:
                 progress_callback(25, "Submitting scan job...")
 
+            from urllib.parse import urlparse
             job_url = None
             for base in base_urls:
                 try:
@@ -416,13 +459,20 @@ class IPScanner:
                         f"{base}/eSCL/ScanJobs",
                         data=scan_settings_xml,
                         headers={"Content-Type": "text/xml"},
-                        verify=False,
+                        verify=True,
+                        allow_redirects=False,
                         timeout=10
                     )
                     if resp.status_code == 201:
-                        job_url = resp.headers.get("Location", "")
-                        if not job_url.startswith("http"):
-                            job_url = f"{base}{job_url}"
+                        loc = resp.headers.get("Location", "")
+                        if loc.startswith("http"):
+                            parsed_loc = urlparse(loc)
+                            if (parsed_loc.hostname or "").lower() != clean_host.strip("[]").lower():
+                                logger.warning(f"Blocked off-host eSCL Location redirect: {loc}")
+                                continue
+                            job_url = loc
+                        else:
+                            job_url = f"{base}{loc}"
                         break
                 except Exception:
                     continue
@@ -441,13 +491,24 @@ class IPScanner:
 
             while time.time() - start < max_wait:
                 try:
-                    resp = self._session.get(download_url, verify=False, timeout=30)
-                    if resp.status_code == 200 and len(resp.content) > 1000:
+                    resp = self._session.get(download_url, verify=True, allow_redirects=False, timeout=30)
+                    if resp.status_code == 200 and len(resp.content) > 64:
+                        hdr = resp.content[:16]
+                        is_img = (
+                            hdr.startswith(b"\x89PNG\r\n\x1a\n")
+                            or hdr.startswith(b"\xFF\xD8\xFF")
+                            or hdr.startswith(b"BM")
+                            or hdr.startswith((b"II*\x00", b"MM\x00*"))
+                        )
+                        if not is_img:
+                            result.error_message = "Scanner returned invalid or non-image payload."
+                            return result
                         if progress_callback:
                             progress_callback(80, "Saving scanned image...")
 
+                        os.makedirs(settings.output_dir, exist_ok=True)
                         timestamp = time.strftime("%Y%m%d_%H%M%S")
-                        ext = "png"
+                        ext = "jpg" if hdr.startswith(b"\xFF\xD8\xFF") else ("tiff" if hdr.startswith((b"II*\x00", b"MM\x00*")) else ("bmp" if hdr.startswith(b"BM") else "png"))
                         filename = f"scan_ip_{timestamp}_{uuid.uuid4().hex[:6]}.{ext}"
                         filepath = os.path.join(settings.output_dir, filename)
 
@@ -553,8 +614,15 @@ class ScanWorker(QObject):
         self._cancelled = True
 
     def run(self):
-        """Execute the scan operation."""
+        """Execute the scan operation with COM thread initialization for Windows WIA."""
+        com_initialized = False
         try:
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+                com_initialized = True
+            except Exception:
+                pass
             self.progress.emit(0, "Initializing scanner...")
 
             if self._cancelled:
@@ -603,6 +671,13 @@ class ScanWorker(QObject):
             logger.error(error_msg)
             self.error.emit(error_msg)
             self.finished.emit(ScanResult(error_message=error_msg))
+        finally:
+            if com_initialized:
+                try:
+                    import pythoncom
+                    pythoncom.CoUninitialize()
+                except Exception:
+                    pass
 
     def _on_progress(self, percent: int, message: str):
         if not self._cancelled:

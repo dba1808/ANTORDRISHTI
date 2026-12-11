@@ -83,13 +83,34 @@ class IndicOCREngine(OCREngineBase):
         return self._model is not None and self._processor is not None
 
     def is_available(self) -> bool:
-        """Probe if IndicOCR dependencies and weights are installed and ready."""
+        """Probe if IndicOCR weights and dependencies are installed and not fatally broken."""
         st = self._installer.state
-        if st == IndicOCRState.READY:
-            self._available = True
-        else:
+        if st != IndicOCRState.READY:
             self._available = False
-        return bool(self._available)
+            return False
+        if self._init_failed:
+            self._available = False
+            return False
+        self._available = True
+        return True
+
+    def unload(self) -> None:
+        """Unload model & processor from memory safely."""
+        with self._load_lock:
+            self._model = None
+            self._processor = None
+            self._eos_token_id = None
+            self._pad_token_id = None
+            try:
+                from services.model_manager import get_model_manager, ModelLifecycleState
+                get_model_manager().set_model_runtime_state("bodhan_indicocr", ModelLifecycleState.UNLOADED)
+            except Exception:
+                pass
+            try:
+                import gc
+                gc.collect()
+            except Exception:
+                pass
 
     def get_status_message(self) -> str:
         if self._init_failed:
@@ -132,26 +153,37 @@ class IndicOCREngine(OCREngineBase):
             return sub
         return base
 
+    def _notify_lifecycle(self, state_name: str, error_msg: str = "", notes: str = "") -> None:
+        try:
+            from services.model_manager import get_model_manager, ModelLifecycleState
+            state_enum = ModelLifecycleState(state_name)
+            get_model_manager().set_model_runtime_state(
+                "bodhan_indicocr", state_enum, error_message=error_msg, notes=notes
+            )
+        except Exception:
+            pass
+
     def _ensure_model_loaded(self) -> bool:
         """Lazily instantiate the processor and model on CPU once in a thread-safe manner."""
         if self._model is not None and self._processor is not None:
             return True
 
         if self._init_failed:
-            # Prevent repeating the same failure traceback on every UI repaint / tick
             return False
 
-        if not self.is_available():
-            logger.warning("Cannot load IndicOCR: weights are not ready.")
+        self._installer._refresh_state()
+        if self._installer.state != IndicOCRState.READY:
+            self._init_error = self._installer.error_message or "IndicOCR files are not installed or incomplete."
+            logger.warning(f"Cannot load IndicOCR: {self._init_error}")
             return False
 
         with self._load_lock:
-            # Double check inside lock
             if self._model is not None and self._processor is not None:
                 return True
             if self._init_failed:
                 return False
 
+            self._notify_lifecycle("LOADING", notes="Loading Qwen3.5-0.8B weights on CPU...")
             try:
                 import torch
                 from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -163,7 +195,6 @@ class IndicOCREngine(OCREngineBase):
                 tokenizer = self._processor.tokenizer
                 tokenizer.padding_side = "left"
 
-                # Load CPU model without device_map="cpu" to avoid dependency on accelerate
                 self._model = AutoModelForImageTextToText.from_pretrained(
                     weights_dir,
                     torch_dtype=torch.float32,
@@ -175,13 +206,38 @@ class IndicOCREngine(OCREngineBase):
                 self._pad_token_id = tokenizer.pad_token_id or tokenizer.eos_token_id
                 self._init_failed = False
                 self._init_error = ""
+                self._notify_lifecycle("READY", notes="IndicOCR loaded and ready on CPU.")
                 logger.info("IndicOCR successfully initialized on CPU.")
                 return True
 
-            except Exception as e:
+            except OSError as e:
+                err_str = str(e)
+                if "c10.dll" in err_str or "1114" in err_str:
+                    diag = f"PyTorch DLL initialization failed (c10.dll / WinError 1114): {err_str}"
+                else:
+                    diag = f"OS/File error loading IndicOCR model: {err_str}"
                 self._init_failed = True
-                self._init_error = str(e)
-                logger.error(f"Failed to instantiate IndicOCR model: {e}", exc_info=True)
+                self._init_error = diag
+                self._notify_lifecycle("INITIALIZATION_FAILED", error_msg=diag)
+                logger.error(diag, exc_info=True)
+                self._model = None
+                self._processor = None
+                return False
+            except ImportError as e:
+                diag = f"Missing Python dependency required by IndicOCR: {e}"
+                self._init_failed = True
+                self._init_error = diag
+                self._notify_lifecycle("INITIALIZATION_FAILED", error_msg=diag)
+                logger.error(diag, exc_info=True)
+                self._model = None
+                self._processor = None
+                return False
+            except Exception as e:
+                diag = f"IndicOCR model load failed: {e}"
+                self._init_failed = True
+                self._init_error = diag
+                self._notify_lifecycle("INITIALIZATION_FAILED", error_msg=diag)
+                logger.error(diag, exc_info=True)
                 self._model = None
                 self._processor = None
                 return False
@@ -225,7 +281,7 @@ class IndicOCREngine(OCREngineBase):
             return result
 
         if not self._ensure_model_loaded() or self._processor is None or self._model is None:
-            result["error"] = "Failed to initialize IndicOCR model on this system."
+            result["error"] = self._init_error or "Failed to initialize IndicOCR model on this system."
             return result
 
         processor = self._processor
@@ -275,32 +331,50 @@ class IndicOCREngine(OCREngineBase):
             max_new = (config.get("max_tokens") if config else None) or 1024
 
             with torch.inference_mode():
-                out = model.generate(
+                gen_out = model.generate(
                     **inputs,
                     max_new_tokens=max_new,
                     do_sample=False,
                     use_cache=True,
+                    return_dict_in_generate=True,
+                    output_scores=True,
                     eos_token_id=self._eos_token_id,
                     pad_token_id=self._pad_token_id,
                 )
 
+            sequences = gen_out.sequences if hasattr(gen_out, "sequences") else gen_out
             raw_extracted = processor.batch_decode(
-                out[:, prompt_len:],
+                sequences[:, prompt_len:],
                 skip_special_tokens=True,
             )[0].strip()
 
             # Normalize sentencepiece lower block space delimiter U+2581 ('▁') to standard whitespace
             extracted = raw_extracted.replace("\u2581", " ").replace("▁", " ").strip()
 
+            # Compute genuine token probability score (mean max softmax prob) instead of synthetic constant
+            real_conf = 0.0
+            scores = getattr(gen_out, "scores", None)
+            if extracted and scores:
+                probs = []
+                for step_logits in scores:
+                    try:
+                        p = torch.softmax(step_logits[0], dim=-1).max().item()
+                        probs.append(float(p) * 100.0)
+                    except Exception:
+                        pass
+                if probs:
+                    real_conf = round(sum(probs) / len(probs), 2)
+
             result["text"] = extracted
-            # IndicOCR outputs sequence-level text and does not fabricate word confidence scores
-            result["confidence"] = 95.0 if extracted else 0.0
+            result["confidence"] = real_conf
             result["word_confidences"] = []
             result["word_regions"] = []
+            result["note"] = "Sequence-level VLM output (word-level boxes not emitted by Qwen3.5 decoder)"
             return result
 
         except Exception as e:
             logger.error(f"IndicOCR inference failed: {e}", exc_info=True)
+            self._notify_lifecycle("INFERENCE_FAILED", error_msg=f"IndicOCR inference error: {str(e)}")
             result["error"] = f"IndicOCR inference error: {str(e)}"
             return result
 

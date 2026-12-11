@@ -121,9 +121,13 @@ class TesseractEngine(OCREngineBase):
         try:
             try:
                 from PyQt5.QtCore import QSettings
-                configured = QSettings("Antordrishti", "Antordrishti").value("ocr/tesseract_path", "")
-                if configured:
-                    pytesseract.pytesseract.tesseract_cmd = str(configured)
+                configured = str(QSettings("Antordrishti", "Antordrishti").value("ocr/tesseract_path", "") or "").strip()
+                if configured and os.path.isfile(configured):
+                    base_cmd = os.path.basename(configured).lower()
+                    if base_cmd.startswith("tesseract"):
+                        pytesseract.pytesseract.tesseract_cmd = configured
+                    else:
+                        logger.warning(f"Rejected suspicious tesseract_path setting: {configured}")
             except Exception:
                 pass
 

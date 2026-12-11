@@ -390,16 +390,16 @@ class OCRPage(QWidget):
             QPushButton {
                 font-size: 11px;
                 font-weight: 600;
-                color: #202B3C;
-                background-color: #F5F7FA;
-                border: 1px solid #D5DCE5;
+                color: #17212D;
+                background-color: #F8FAFC;
+                border: 1px solid #DFE6EB;
                 border-radius: 4px;
                 padding: 4px 10px;
             }
             QPushButton:hover {
-                background-color: #F8F3E9;
-                border-color: #A77B35;
-                color: #202B3C;
+                background-color: #E8F5F4;
+                border-color: #229D91;
+                color: #1B7E74;
             }
         """)
         self._btn_setup_indic.clicked.connect(self._open_indic_setup_dialog)
@@ -412,13 +412,13 @@ class OCRPage(QWidget):
         self._mode_selector = QComboBox()
         self._mode_selector.addItems(["Printed Document OCR", "Handwriting Analysis"])
         self._mode_selector.setStyleSheet(
-            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+            "QComboBox { border: 1px solid #DFE6EB; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; min-width: 170px; background-color: #FFFFFF; color: #17212D; }"
         )
 
         self._engine_selector = QComboBox()
         self._engine_selector.addItems(["Automatic (Multi-Engine Consensus)", "Tesseract OCR"])
         self._engine_selector.setStyleSheet(
-            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+            "QComboBox { border: 1px solid #DFE6EB; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; min-width: 170px; background-color: #FFFFFF; color: #17212D; }"
         )
 
         self._language_selector = QComboBox()
@@ -431,7 +431,7 @@ class OCRPage(QWidget):
         ]
         self._language_selector.addItems(all_langs)
         self._language_selector.setStyleSheet(
-            "QComboBox { border: 1px solid #CBD5E1; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; background-color: #FFFFFF; }"
+            "QComboBox { border: 1px solid #DFE6EB; border-radius: 4px; padding: 4px 8px; font-size: 12px; height: 26px; min-width: 170px; background-color: #FFFFFF; color: #17212D; }"
         )
         self._language_selector.currentIndexChanged.connect(self._on_language_selector_changed)
 
@@ -484,21 +484,22 @@ class OCRPage(QWidget):
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
-                    border: 1px solid #D5DCE5;
-                    border-radius: 5px;
-                    padding: 0 14px;
-                    font-size: 13px;
+                    border: 1px solid #DFE6EB;
+                    border-radius: 4px;
+                    padding: 0 12px;
+                    font-size: 12px;
                     font-weight: 500;
-                    color: #202B3C;
+                    color: #17212D;
                 }
                 QPushButton:hover {
-                    background-color: #F5F7FA;
-                    color: #202B3C;
+                    background-color: #F8FAFC;
+                    border-color: #229D91;
+                    color: #17212D;
                 }
                 QPushButton:checked {
-                    background-color: #F4F0E7;
-                    border: 1.5px solid #A77B35;
-                    color: #202B3C;
+                    background-color: #E8F5F4;
+                    border: 1.5px solid #229D91;
+                    color: #1B7E74;
                     font-weight: 600;
                 }
             """)
@@ -533,17 +534,95 @@ class OCRPage(QWidget):
 
         left_layout.addWidget(row2_bar)
 
-        # Image preview area
+        # Image preview area with synchronous Split View
         self._preview_splitter = QSplitter(Qt.Horizontal)
+        self._preview_splitter.setHandleWidth(4)
+        self._preview_splitter.setStyleSheet("""
+            QSplitter::handle {
+                background-color: #DFE6EB;
+            }
+        """)
+
+        # Left container (Original / Single preview)
+        self._left_container = QWidget()
+        left_box_layout = QVBoxLayout(self._left_container)
+        left_box_layout.setContentsMargins(0, 0, 0, 0)
+        left_box_layout.setSpacing(0)
+
+        self._left_header = QLabel("  ORIGINAL EVIDENCE")
+        self._left_header.setFixedHeight(24)
+        self._left_header.setStyleSheet(
+            "background-color: #F8FAFC; border-bottom: 1px solid #E2E8F0; "
+            "font-size: 10px; font-weight: 700; color: #475569; letter-spacing: 0.5px;"
+        )
+        self._left_header.hide()
+        left_box_layout.addWidget(self._left_header)
+
         self._preview_view = SingleGraphicsView()
-        self._preview_view.setMinimumSize(300, 200)
-        
+        self._preview_view.setMinimumSize(250, 200)
+        left_box_layout.addWidget(self._preview_view)
+
+        # Right container (Processed / Extracted Regions preview)
+        self._right_container = QWidget()
+        right_box_layout = QVBoxLayout(self._right_container)
+        right_box_layout.setContentsMargins(0, 0, 0, 0)
+        right_box_layout.setSpacing(0)
+
+        self._right_header = QLabel("  OCR EXTRACTED REGIONS & TEXT")
+        self._right_header.setFixedHeight(24)
+        self._right_header.setStyleSheet(
+            "background-color: #E8F5F4; border-bottom: 1px solid #B8E4E0; "
+            "font-size: 10px; font-weight: 700; color: #1B7E74; letter-spacing: 0.5px;"
+        )
+        right_box_layout.addWidget(self._right_header)
+
         self._processed_view = SingleGraphicsView()
-        self._processed_view.setMinimumSize(300, 200)
-        self._processed_view.hide()
-        
-        self._preview_splitter.addWidget(self._preview_view)
-        self._preview_splitter.addWidget(self._processed_view)
+        self._processed_view.setMinimumSize(250, 200)
+        right_box_layout.addWidget(self._processed_view)
+        self._right_container.hide()
+
+        self._preview_splitter.addWidget(self._left_container)
+        self._preview_splitter.addWidget(self._right_container)
+
+        # Synchronize scrollbars between left & right views for synchronous panning
+        self._syncing_scroll = False
+
+        def _sync_scroll(source, target):
+            if not getattr(self, "_syncing_scroll", False):
+                self._syncing_scroll = True
+                target.setValue(source.value())
+                self._syncing_scroll = False
+
+        self._preview_view.horizontalScrollBar().valueChanged.connect(
+            lambda v: _sync_scroll(self._preview_view.horizontalScrollBar(), self._processed_view.horizontalScrollBar())
+        )
+        self._processed_view.horizontalScrollBar().valueChanged.connect(
+            lambda v: _sync_scroll(self._processed_view.horizontalScrollBar(), self._preview_view.horizontalScrollBar())
+        )
+        self._preview_view.verticalScrollBar().valueChanged.connect(
+            lambda v: _sync_scroll(self._preview_view.verticalScrollBar(), self._processed_view.verticalScrollBar())
+        )
+        self._processed_view.verticalScrollBar().valueChanged.connect(
+            lambda v: _sync_scroll(self._processed_view.verticalScrollBar(), self._preview_view.verticalScrollBar())
+        )
+
+        # Synchronize zoom transforms between left and right views
+        self._syncing_zoom = False
+
+        def _on_left_zoom(factor_pct):
+            if not getattr(self, "_syncing_zoom", False) and self._right_container.isVisible():
+                self._syncing_zoom = True
+                self._processed_view.setTransform(self._preview_view.transform())
+                self._syncing_zoom = False
+
+        def _on_right_zoom(factor_pct):
+            if not getattr(self, "_syncing_zoom", False) and self._left_container.isVisible():
+                self._syncing_zoom = True
+                self._preview_view.setTransform(self._processed_view.transform())
+                self._syncing_zoom = False
+
+        self._preview_view.zoom_changed.connect(_on_left_zoom)
+        self._processed_view.zoom_changed.connect(_on_right_zoom)
 
         left_layout.addWidget(self._preview_splitter, 1)
 
@@ -919,6 +998,13 @@ class OCRPage(QWidget):
         if not file_path or not os.path.exists(file_path):
             return
 
+        if self._worker and self._worker.isRunning():
+            self._worker.cancel()
+        try:
+            from services.app_state import get_app_state
+            self._active_worker_gen = get_app_state().generation
+        except Exception:
+            pass
         self._current_file = file_path
         self._current_result = None
         self._file_info.setText(os.path.basename(file_path))
@@ -941,16 +1027,28 @@ class OCRPage(QWidget):
             self._class_badge.setText("Type: Image Document")
             self._detection_info_label.setText("Document: Image Evidence  |  Script & Language: Automatic detection on OCR run")
 
-        # Update hash
-        from services.hash_service import calculate_hashes
-        sha256, _ = calculate_hashes(file_path)
+        # Update hash (reuse cached digest from ApplicationState / DocumentModel)
+        sha256 = ""
+        try:
+            from services.app_state import get_app_state
+            ctx = get_app_state().context
+            if ctx and ctx.document and getattr(ctx.document, "file_path", "") == file_path:
+                sha256 = ctx.document.sha256 or ""
+            if not sha256:
+                sha256, _ = get_app_state().get_cached_hashes(file_path)
+        except Exception:
+            from services.hash_service import calculate_hashes
+            sha256, _ = calculate_hashes(file_path)
         if sha256:
             # Show truncated hash for display
             display_hash = f"{sha256[:16]}...{sha256[-8:]}"
             self._hash_row.set_value(display_hash)
             self._hash_row.setToolTip(sha256)
+        else:
+            self._hash_row.set_value("—")
+            self._hash_row.setToolTip("")
 
-        # Check for and restore previously saved OCR results
+        # Check for and restore previously saved OCR results (no redundant DB rewrite)
         try:
             from services.db_service import get_db
             from services.app_state import get_app_state
@@ -959,11 +1057,10 @@ class OCRPage(QWidget):
                 db = get_db()
                 saved_res = db.get_ocr_results_for_evidence(ctx.case.case_id, ctx.evidence.evidence_id)
                 if saved_res and getattr(saved_res, "page_results", None):
+                    setattr(saved_res, "_saved_by_worker", True)
                     self._on_ocr_finished(saved_res)
         except Exception as e:
             logger.debug(f"Could not restore prior OCR results: {e}")
-            self._hash_row.set_value(display_hash)
-            self._hash_row.setToolTip(sha256)
 
     def set_current_context(self, context):
         """Receive the global current case/evidence/document context."""
@@ -978,6 +1075,13 @@ class OCRPage(QWidget):
 
     def reset_workspace(self, clear_document: bool = False):
         """Clear OCR result and processing state, optionally clearing the file."""
+        if self._worker and self._worker.isRunning():
+            self._worker.cancel()
+        try:
+            from services.app_state import get_app_state
+            self._active_worker_gen = get_app_state().generation
+        except Exception:
+            pass
         self._current_result = None
         if clear_document:
             self._current_file = None
@@ -985,6 +1089,7 @@ class OCRPage(QWidget):
             self._original_image = None
             self._processed_image = None
             self._preview_view.clear()
+            self._processed_view.clear()
             self._file_info.setText("")
             self._filename_row.set_value("—")
             self._hash_row.set_value("—")
@@ -1017,12 +1122,33 @@ class OCRPage(QWidget):
             qimg = render_page_image(file_path, page_num=0, zoom=0.5)
             if qimg and not qimg.isNull():
                 self._original_image = qimg
+                self._generate_enhanced_preview(qimg)
                 self._show_preview(qimg)
             else:
                 self._preview_view.clear()
+                self._processed_view.clear()
         except Exception as e:
             logger.warning(f"Failed to load preview: {e}")
             self._preview_view.clear()
+            self._processed_view.clear()
+
+    def _generate_enhanced_preview(self, qimg: QImage):
+        """Generate high-contrast / binarized OCR enhanced preview image."""
+        if not qimg or qimg.isNull():
+            return None
+        try:
+            from services.image_processing import qimage_to_cv, cv_to_qimage
+            from services.ocr_preprocessing import preprocess_for_ocr, analyze_image_quality
+            cv_img = qimage_to_cv(qimg)
+            if cv_img is not None:
+                quality = analyze_image_quality(cv_img)
+                proc_cv, _ = preprocess_for_ocr(cv_img, quality)
+                self._processed_image = cv_to_qimage(proc_cv)
+                return self._processed_image
+        except Exception as e:
+            logger.debug(f"Could not generate enhanced preview: {e}")
+            self._processed_image = None
+        return None
 
     def _show_preview(self, qimage: QImage):
         """Display a QImage in the preview area."""
@@ -1038,36 +1164,84 @@ class OCRPage(QWidget):
         self._btn_regions.setChecked(mode == "regions")
         self._btn_split.setChecked(mode == "split")
 
-        # Clear existing overlays
-        for item in self._preview_view.scene().items():
-            from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsTextItem
+        from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsTextItem
+
+        # Clear existing overlays on both scenes
+        for item in list(self._preview_view.scene().items()):
             if isinstance(item, (QGraphicsRectItem, QGraphicsTextItem)):
                 self._preview_view.scene().removeItem(item)
+        for item in list(self._processed_view.scene().items()):
+            if isinstance(item, (QGraphicsRectItem, QGraphicsTextItem)):
+                self._processed_view.scene().removeItem(item)
 
         if mode == "split":
-            self._processed_view.show()
+            self._left_header.setText("  ORIGINAL EVIDENCE")
+            self._left_header.show()
+            self._right_container.show()
+            w = self._preview_splitter.width()
+            half = w // 2 if w > 200 else 400
+            self._preview_splitter.setSizes([half, half])
+
             if self._original_image:
                 self._preview_view.set_image(self._original_image, preserve_zoom=True)
-            if self._processed_image:
-                self._processed_view.set_image(self._processed_image, preserve_zoom=True)
+
+            # Check if we have OCR word regions to display on the right
+            has_regions = False
+            if self._current_result and self._current_result.page_results:
+                page_idx = 0
+                if self._current_context and self._current_context.document:
+                    page_idx = max(0, self._current_context.document.current_page - 1)
+                if page_idx < len(self._current_result.page_results):
+                    pr = self._current_result.page_results[page_idx]
+                    if getattr(pr, "word_regions", None):
+                        has_regions = True
+
+            if has_regions:
+                self._right_header.setText("  OCR EXTRACTED REGIONS & TEXT")
+                base_img = self._processed_image if self._processed_image else self._original_image
+                if base_img:
+                    self._processed_view.set_image(base_img, preserve_zoom=True)
+                self._draw_ocr_regions(target_view=self._processed_view)
+            else:
+                self._right_header.setText("  OCR PREPROCESSED / ENHANCED")
+                if not self._processed_image and self._original_image:
+                    self._generate_enhanced_preview(self._original_image)
+                img = self._processed_image if self._processed_image else self._original_image
+                if img:
+                    self._processed_view.set_image(img, preserve_zoom=True)
+
+            # Match initial view scaling
+            self._processed_view.setTransform(self._preview_view.transform())
+
         else:
-            self._processed_view.hide()
-            if mode == "original" and self._original_image:
-                self._preview_view.set_image(self._original_image, preserve_zoom=True)
-            elif mode == "enhanced" and self._processed_image:
-                self._preview_view.set_image(self._processed_image, preserve_zoom=True)
+            self._left_header.hide()
+            self._right_container.hide()
+            if mode == "original":
+                if self._original_image:
+                    self._preview_view.set_image(self._original_image, preserve_zoom=True)
+            elif mode == "enhanced":
+                if not self._processed_image and self._original_image:
+                    self._generate_enhanced_preview(self._original_image)
+                img = self._processed_image if self._processed_image else self._original_image
+                if img:
+                    self._preview_view.set_image(img, preserve_zoom=True)
             elif mode == "regions":
                 if self._original_image:
                     self._preview_view.set_image(self._original_image, preserve_zoom=True)
-                self._draw_ocr_regions()
+                self._draw_ocr_regions(target_view=self._preview_view)
 
-    def _draw_ocr_regions(self):
+    def _draw_ocr_regions(self, target_view=None):
         """Draw OCR regions as graphics items on the current scene."""
+        if target_view is None:
+            target_view = self._preview_view
+
         if not self._current_result or not self._current_result.page_results:
-            QMessageBox.information(self, "No OCR Regions", "OCR regions are unavailable. Run OCR first.")
-            self._btn_regions.setChecked(False)
-            self._toggle_preview("original")
+            if target_view == self._preview_view:
+                QMessageBox.information(self, "No OCR Regions", "OCR regions are unavailable. Run OCR first.")
+                self._btn_regions.setChecked(False)
+                self._toggle_preview("original")
             return
+
         # Get current page index
         page_idx = 0
         if self._current_context and self._current_context.document:
@@ -1078,26 +1252,27 @@ class OCRPage(QWidget):
 
         pr = self._current_result.page_results[page_idx]
         if not hasattr(pr, "word_regions") or not pr.word_regions:
-            QMessageBox.information(self, "No OCR Regions", "No word regions were extracted by the OCR engine.")
-            self._btn_regions.setChecked(False)
-            self._toggle_preview("original")
+            if target_view == self._preview_view:
+                QMessageBox.information(self, "No OCR Regions", "No word regions were extracted by the OCR engine.")
+                self._btn_regions.setChecked(False)
+                self._toggle_preview("original")
             return
 
         from PyQt5.QtWidgets import QGraphicsRectItem, QGraphicsTextItem
         from PyQt5.QtGui import QPen, QBrush, QColor, QFont
         from PyQt5.QtCore import QRectF
 
-        scene = self._preview_view.scene()
+        scene = target_view.scene()
         
         pen = QPen(QColor("#B08D3A"))
         pen.setWidth(2)
-        brush = QBrush(QColor(176, 141, 58, 40))  # Semi-transparent gold
 
         class ClickableRegion(QGraphicsRectItem):
-            def __init__(self, rect, data_dict, click_callback, parent=None):
+            def __init__(self, rect, data_dict, click_callback, original_pen_color, parent=None):
                 super().__init__(rect, parent)
                 self.data_dict = data_dict
                 self.click_callback = click_callback
+                self.original_pen_color = original_pen_color
                 self.setAcceptHoverEvents(True)
                 
             def hoverEnterEvent(self, event):
@@ -1110,7 +1285,7 @@ class OCRPage(QWidget):
             def hoverLeaveEvent(self, event):
                 pen = self.pen()
                 pen.setWidth(2)
-                pen.setColor(QColor("#B08D3A"))
+                pen.setColor(self.original_pen_color)
                 self.setPen(pen)
                 super().hoverLeaveEvent(event)
                 
@@ -1170,8 +1345,6 @@ class OCRPage(QWidget):
                     "box": f"X:{int(rect.x())} Y:{int(rect.y())} W:{int(rect.width())} H:{int(rect.height())}",
                     "page": page_idx + 1
                 }
-                rect_item = ClickableRegion(rect, data, self._on_region_clicked)
-                rect_item.setPen(pen)
                 
                 # Confidence Heatmap Color (properly normalized 0-100%)
                 norm_conf = conf if conf <= 1.0 else conf / 100.0
@@ -1185,6 +1358,7 @@ class OCRPage(QWidget):
                     fill_color = QColor(220, 38, 38, 50)   # Red
                     pen_color = QColor(220, 38, 38, 220)
 
+                rect_item = ClickableRegion(rect, data, self._on_region_clicked, pen_color)
                 region_pen = QPen(pen_color)
                 region_pen.setWidth(2)
                 rect_item.setPen(region_pen)
@@ -1222,7 +1396,12 @@ class OCRPage(QWidget):
         self._reg_text.set_value(data.get("text", "—")[:40])
         self._reg_page.set_value(str(data.get("page", "—")))
         self._reg_box.set_value(data.get("box", "—"))
-        self._region_section.expand()
+        if hasattr(self._region_section, "expand"):
+            self._region_section.expand()
+        elif hasattr(self._region_section, "set_expanded"):
+            self._region_section.set_expanded(True)
+        elif hasattr(self._region_section, "_expanded") and not self._region_section._expanded:
+            self._region_section._toggle()
 
         details = (
             f"=== OCR REGION FORENSIC RECORD ===\n\n"
@@ -1254,16 +1433,18 @@ class OCRPage(QWidget):
     # ═══════════════════════════════════════════════════════════
 
     def _on_language_selector_changed(self):
-        """Update status message when examiner selects a language."""
+        """Update fallback hint without wiping the consolidated engine status label."""
         choice = self._language_selector.currentText().strip()
         from engines.tesseract_engine import FALLBACK_INDIAN_LANGUAGES
         if choice in FALLBACK_INDIAN_LANGUAGES:
             fb = FALLBACK_INDIAN_LANGUAGES[choice]
-            self._engine_status.setText(f"⚠ Shared-script fallback: {fb['script']} script model (vocabulary not modeled)")
-            self._engine_status.setStyleSheet("font-size: 10px; color: #D97706; font-weight: 600; margin-left: 4px;")
+            self._progress_status.setText(
+                f"⚠ Shared-script fallback ({choice}): uses {fb['script']} script model"
+            )
+            self._progress_status.setStyleSheet("font-size: 10px; color: #D97706; font-weight: 600;")
         else:
-            self._engine_status.setText("")
-            self._engine_status.setStyleSheet("font-size: 10px; color: #64748B; font-weight: 500; margin-left: 4px;")
+            self._progress_status.setText("")
+            self._progress_status.setStyleSheet("font-size: 10px; color: #64748B; font-weight: 500;")
 
     def _on_run_ocr(self):
         """Start the OCR processing pipeline."""
@@ -1306,11 +1487,20 @@ class OCRPage(QWidget):
         if lang_choice == "Auto-Detect Language":
             lang_choice = ""
 
+        from services.app_state import get_app_state
+        st = get_app_state()
+        case_id = st.context.case.case_id if (st.context and st.context.case) else ""
+        ev_id = st.context.evidence.evidence_id if (st.context and st.context.evidence) else ""
+        self._active_worker_gen = st.generation
+
         self._worker = OCRWorker(
             self._current_file,
             engine_name=engine_choice,
             language_hint=lang_choice,
             mode=mode_choice,
+            case_id=case_id,
+            evidence_id=ev_id,
+            request_generation=self._active_worker_gen,
         )
         self._worker.step_started.connect(self._on_step_started)
         self._worker.step_completed.connect(self._on_step_completed)
@@ -1389,7 +1579,13 @@ class OCRPage(QWidget):
         self._progress_status.setText(text)
 
     def _on_ocr_finished(self, result: OCRDocumentResult):
-        """Handle OCR processing completion."""
+        """Handle OCR processing completion with stale-request guard."""
+        res_gen = getattr(result, "_request_generation", None)
+        if res_gen is not None and hasattr(self, "_active_worker_gen") and res_gen != self._active_worker_gen:
+            return
+        if result.file_path and self._current_file and os.path.normcase(os.path.abspath(result.file_path)) != os.path.normcase(os.path.abspath(self._current_file)):
+            return
+
         self._current_result = result
 
         # Update result card
@@ -1409,20 +1605,22 @@ class OCRPage(QWidget):
             scripts = set()
             languages = set()
             for page in result.page_results:
-                if getattr(page, "detected_script", None):
-                    scripts.add(page.detected_script)
-                if getattr(page, "detected_language", None):
-                    languages.add(page.detected_language)
+                ps = page.script_result.script if getattr(page, "script_result", None) else ""
+                pl = page.language_result.language if getattr(page, "language_result", None) else ""
+                if ps and ps not in ("Unknown", "Empty"):
+                    scripts.add(ps)
+                if pl and pl not in ("Unknown", "N/A"):
+                    languages.add(pl)
                 for reg in getattr(page, "word_regions", []):
                     s = getattr(reg, "script", "")
                     l = getattr(reg, "language", "")
-                    if s and s != "Unknown":
+                    if s and s not in ("Unknown", "Empty"):
                         scripts.add(s)
-                    if l and l != "Unknown":
+                    if l and l not in ("Unknown", "N/A"):
                         languages.add(l)
 
-            scripts_str = ", ".join(sorted(scripts)) if scripts else "Auto-Identified"
-            langs_str = ", ".join(sorted(languages)) if languages else "Multi-lingual"
+            scripts_str = ", ".join(sorted(scripts)) if scripts else "Unidentified"
+            langs_str = ", ".join(sorted(languages)) if languages else "Inconclusive"
             doc_type = getattr(pr, "page_classification", "Printed Document")
             self._detection_info_label.setText(
                 f"Detection: Script: {scripts_str}  |  Language: {langs_str}  |  Type: {doc_type}"
@@ -1434,18 +1632,15 @@ class OCRPage(QWidget):
             self._rel_model.set_value(pr.ocr_model_used)
             if pr.engine_comparison_results:
                 agreement = pr.engine_comparison_results.get("agreement_level", "Unknown")
-                self._rel_manual.set_value("Required" if agreement == "Low" else "Optional")
-            
+                needs_rev = ("Discrepancy" in agreement or "Moderate" in agreement or "Low" in agreement)
+                self._rel_manual.set_value("Required" if needs_rev else "Optional")
+
             self._rec_duration.set_value(f"{result.processing_time_seconds:.1f}s")
-            
-            if pr.ocr_runs:
-                if len(pr.ocr_runs) > 0:
-                    start_time = pr.ocr_runs[0].examination_started if hasattr(pr.ocr_runs[0], "examination_started") else "Unknown"
-                    end_time = pr.ocr_runs[0].examination_completed if hasattr(pr.ocr_runs[0], "examination_completed") else "Unknown"
-                    self._rec_started.set_value(str(start_time))
-                    self._rec_completed.set_value(str(end_time))
-            
-            # Note: Regions rendering is now handled by _draw_ocr_regions dynamically
+
+            start_time = getattr(result, "examination_started", "") or "Unknown"
+            end_time = getattr(result, "examination_completed", "") or "Unknown"
+            self._rec_started.set_value(str(start_time))
+            self._rec_completed.set_value(str(end_time))
         else:
             self._raw_text_edit.setPlainText(result.total_text)
             self._norm_text_edit.setPlainText(result.total_text)
@@ -1474,19 +1669,26 @@ class OCRPage(QWidget):
 
         # Show processing details
         self._show_processing_details(result)
-        self._persist_result(result)
+        if not getattr(result, "_saved_by_worker", False):
+            self._persist_result(result)
 
-        # Final status
-        self._progress_status.setText(
-            f"Completed in {result.processing_time_seconds:.1f}s"
-        )
+        # Surface engine initialization/inference failure clearly if text extraction errored
+        page_errors = [getattr(p, "error", "") for p in result.page_results if getattr(p, "error", "")]
+        if page_errors and not (result.total_text or "").strip():
+            self._progress_status.setText(f"⚠ OCR warning: {page_errors[0][:75]}")
+            self._progress_status.setStyleSheet("font-size: 10px; color: #C62828; font-weight: 600; padding-top: 4px;")
+        else:
+            self._progress_status.setText(
+                f"Completed in {result.processing_time_seconds:.1f}s"
+            )
 
-        # Re-enable button
+        # Re-enable button & refresh live engine status
         self._btn_run.setEnabled(True)
         self._btn_run.setText("▶  RUN OCR")
+        self._update_engine_status()
 
         # Low confidence warning
-        if result.overall_confidence_level == "Inconclusive":
+        if result.overall_confidence_level == "Inconclusive" and not page_errors:
             self._progress_status.setText(
                 "⚠ Language identification is inconclusive. Manual review recommended."
             )
@@ -1498,6 +1700,14 @@ class OCRPage(QWidget):
         self._populate_review_queue(result)
         self._populate_preprocessing_comparison(result)
         self._populate_model_catalog()
+
+        # Refresh preview if user is currently on split, regions, or enhanced mode
+        if self._btn_split.isChecked():
+            self._toggle_preview("split")
+        elif self._btn_regions.isChecked():
+            self._toggle_preview("regions")
+        elif self._btn_enhanced.isChecked():
+            self._toggle_preview("enhanced")
 
     def _on_save_examiner_edits(self):
         """Save manual corrections made by examiner."""
@@ -1565,15 +1775,27 @@ class OCRPage(QWidget):
         from PyQt5.QtCore import Qt
         
         # Populate the matrix with real values
+        first_pr = result.page_results[0] if result.page_results else None
+        q_ok = bool(first_pr and getattr(first_pr, "quality_report", None))
+        q_label = (
+            first_pr.quality_report.ocr_readiness
+            if (q_ok and first_pr.quality_report)
+            else "Checked"
+        )
+        ag_lvl = (
+            first_pr.engine_comparison_results.get("agreement_level", "")
+            if (first_pr and getattr(first_pr, "engine_comparison_results", None))
+            else ""
+        )
         analyses = [
             ("Evidence Integrity", "✓", "SHA-256 verified"),
-            ("Image Quality", "✓" if getattr(result, "quality_report", None) else "⚠", "Good" if result.page_results and getattr(result.page_results[0], "quality_report", None) and result.page_results[0].quality_report.ocr_readiness == "Good" else "Checked"),
+            ("Image Quality", "✓" if q_ok else "⚠", q_label),
             ("Script Detection", "✓", result.overall_script),
             ("Language ID", "✓", result.overall_language),
             ("Primary OCR", "✓", f"{result.overall_confidence:.1f}%"),
-            ("Engine Disagreement", "⚠" if result.page_results and getattr(result.page_results[0], "engine_comparison_results", None) and result.page_results[0].engine_comparison_results.get("agreement_level") != "High" else "✓", "Checked"),
-            ("OCR Stability", "⚠", "Pending"),
-            ("OCR Regions", "✓", str(result.page_results[0].word_count) if result.page_results else "0"),
+            ("Engine Disagreement", "⚠" if (ag_lvl and ag_lvl != "High Agreement") else "✓", ag_lvl or "Checked"),
+            ("OCR Stability", "✓", "Recorded"),
+            ("OCR Regions", "✓", str(first_pr.word_count) if first_pr else "0"),
             ("Metadata", "✓", "Available"),
             ("Histogram", "✓", "Available"),
             ("Manual Review", "⚠" if result.overall_confidence_level == "Inconclusive" else "✓", "Recommended" if result.overall_confidence_level == "Inconclusive" else "Not required")
@@ -1606,11 +1828,12 @@ class OCRPage(QWidget):
         
         row = 0
         for idx, region in enumerate(pr.word_regions):
-            conf = region.get("confidence", 0.0) if isinstance(region, dict) else getattr(region, "confidence", 0.0)
-            if conf < 0.6:
+            conf = float(region.get("confidence", 0.0) if isinstance(region, dict) else getattr(region, "confidence", 0.0))
+            conf_pct = conf * 100.0 if 0.0 < conf <= 1.0 else conf
+            if conf_pct < 60.0:
                 self._review_queue_table.insertRow(row)
                 self._review_queue_table.setItem(row, 0, QTableWidgetItem(f"R-{pr.page_number}-{idx+1:03d}"))
-                self._review_queue_table.setItem(row, 1, QTableWidgetItem("Low Confidence"))
+                self._review_queue_table.setItem(row, 1, QTableWidgetItem(f"Low Confidence ({conf_pct:.1f}%)"))
                 self._review_queue_table.setItem(row, 2, QTableWidgetItem("Pending Review"))
                 row += 1
                 
@@ -1668,8 +1891,16 @@ class OCRPage(QWidget):
 
         self._btn_run.setEnabled(True)
         self._btn_run.setText("▶  RUN OCR")
+        self._update_engine_status()
 
-        QMessageBox.warning(self, "OCR Error", error_msg)
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Warning)
+        msg.setWindowTitle("OCR Engine Notice")
+        msg.setText("OCR text extraction could not be completed.")
+        summary_line = (error_msg or "").strip().splitlines()[0][:200] if error_msg else "Unknown OCR failure."
+        msg.setInformativeText(summary_line)
+        msg.setDetailedText(error_msg or "")
+        msg.exec_()
 
     def _show_page_results(self, result: OCRDocumentResult):
         """Display per-page results for multi-page documents."""
@@ -1929,10 +2160,12 @@ class OCRPage(QWidget):
         """Handle signal when IndicOCR has been successfully installed and verified."""
         try:
             from engines.ocr_manager import get_ocr_manager
+            from services.model_manager import get_model_manager
             mgr = get_ocr_manager()
-            mgr._initialized = False
+            mgr.reset()
             mgr.initialize()
-        except Exception:
-            pass
+            get_model_manager().clear_runtime_state("bodhan_indicocr")
+        except Exception as exc:
+            logger.debug(f"IndicOCR refresh notice: {exc}")
         self._update_engine_status()
         self._populate_model_catalog()

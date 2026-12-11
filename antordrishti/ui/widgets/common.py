@@ -28,7 +28,7 @@ class CollapsibleSection(QWidget):
         self.setStyleSheet("""
             CollapsibleSection {
                 background-color: #FFFFFF;
-                border-bottom: 1px solid #F1F5F9;
+                border-bottom: 1px solid #F3F5F7;
             }
         """)
 
@@ -38,24 +38,24 @@ class CollapsibleSection(QWidget):
 
         # Header
         self._header = QPushButton(f"  {title}")
-        self._header.setIcon(get_icon(Icons.EXPAND, "#475569"))
+        self._header.setIcon(get_icon(Icons.EXPAND, "#687786"))
         self._header.setIconSize(QSize(14, 14))
         self._header.setCursor(QCursor(Qt.PointingHandCursor))
         self._header.setStyleSheet("""
             QPushButton {
                 background-color: #F8FAFC;
                 border: none;
-                border-bottom: 1px solid #E2E8F0;
+                border-bottom: 1px solid #DCE3E8;
                 text-align: left;
                 padding: 10px 14px;
                 font-size: 12px;
                 font-weight: 600;
-                color: #0F172A;
+                color: #17212D;
                 letter-spacing: 0.3px;
             }
             QPushButton:hover {
-                background-color: #FAF8F2;
-                color: #785F23;
+                background-color: #EAF4F3;
+                color: #127A73;
             }
         """)
         self._header.clicked.connect(self._toggle)
@@ -81,11 +81,27 @@ class CollapsibleSection(QWidget):
     def content_layout(self) -> QVBoxLayout:
         return self._content_layout
 
-    def _toggle(self):
-        self._expanded = not self._expanded
+    def set_expanded(self, expanded: bool):
+        """Expand or collapse the section content."""
+        self._expanded = bool(expanded)
         self._content.setVisible(self._expanded)
         icon = Icons.EXPAND if self._expanded else Icons.COLLAPSE
         self._header.setIcon(get_icon(icon, "#475569"))
+
+    def expand(self):
+        """Expand the section."""
+        self.set_expanded(True)
+
+    def collapse(self):
+        """Collapse the section."""
+        self.set_expanded(False)
+
+    def is_expanded(self) -> bool:
+        """Return True if section is currently expanded."""
+        return self._expanded
+
+    def _toggle(self):
+        self.set_expanded(not self._expanded)
 
 
 class StatusIndicator(QWidget):
@@ -102,7 +118,7 @@ class StatusIndicator(QWidget):
         self._dot = QLabel("●")
         self._dot.setFixedWidth(12)
         self._label = QLabel(text)
-        self._label.setStyleSheet("font-size: 12px; color: #0F172A; font-weight: 500;")
+        self._label.setStyleSheet("font-size: 12px; color: #17212D; font-weight: 500;")
 
         layout.addWidget(self._dot)
         layout.addWidget(self._label)
@@ -146,10 +162,10 @@ class LabeledSlider(QWidget):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         self._label = QLabel(label)
-        self._label.setStyleSheet("font-size: 12px; color: #475569; font-weight: 500;")
+        self._label.setStyleSheet("font-size: 12px; color: #4A5568; font-weight: 500;")
 
         self._value_label = QLabel(str(default))
-        self._value_label.setStyleSheet("font-size: 12px; color: #B08D3A; font-weight: 600;")
+        self._value_label.setStyleSheet("font-size: 12px; color: #229D91; font-weight: 600;")
         self._value_label.setAlignment(Qt.AlignRight)
 
         top.addWidget(self._label)
@@ -190,12 +206,12 @@ class InfoRow(QWidget):
         layout.setSpacing(8)
 
         self._key_label = QLabel(key)
-        self._key_label.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 500;")
+        self._key_label.setStyleSheet("font-size: 11.5px; color: #71808E; font-weight: 500;")
         if key_width > 0:
             self._key_label.setFixedWidth(key_width)
 
         self._value_label = QLabel(value)
-        self._value_label.setStyleSheet("font-size: 12px; color: #0F172A; font-weight: 600;")
+        self._value_label.setStyleSheet("font-size: 12px; color: #17212D; font-weight: 600;")
         self._value_label.setWordWrap(True)
 
         layout.addWidget(self._key_label)
@@ -207,8 +223,8 @@ class InfoRow(QWidget):
     def set_mono(self):
         """Use monospace font for hashes."""
         self._value_label.setStyleSheet(
-            f"font-size: 11px; color: #0F172A; font-weight: 600; "
-            f"font-family: '{Fonts.FAMILY_MONO}', '{Fonts.FALLBACK_MONO}';"
+            f"font-size: 11px; color: #17212D; font-weight: 600; "
+            f"font-family: '{Fonts.FAMILY_MONO}', '{Fonts.FALLBACK_MONO}', monospace;"
         )
 
 
@@ -220,7 +236,7 @@ class SectionLabel(QLabel):
         self.setStyleSheet("""
             font-size: 11px;
             font-weight: 700;
-            color: #64748B;
+            color: #71808E;
             letter-spacing: 0.6px;
             padding: 4px 0px;
         """)
@@ -232,7 +248,7 @@ class Separator(QFrame):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setFrameShape(QFrame.HLine)
-        self.setStyleSheet("background-color: #E2E8F0; max-height: 1px; margin: 4px 0px; border: none;")
+        self.setStyleSheet("background-color: #E8EEF3; max-height: 1px; margin: 4px 0px; border: none;")
 
 
 class ActionButton(QPushButton):
@@ -249,41 +265,39 @@ class ActionButton(QPushButton):
             self.setProperty("primary", "true")
             self.setStyleSheet("""
                 QPushButton {
-                    background-color: #0F172A;
+                    background-color: #168F86;
                     color: #FFFFFF;
-                    border: 2px solid #000000;
-                    border-radius: 6px;
+                    border: 1px solid #127A73;
+                    border-radius: 5px;
                     padding: 5px 14px;
                     font-size: 12px;
-                    font-weight: 700;
+                    font-weight: 600;
                 }
                 QPushButton:hover {
-                    background-color: #1E293B;
-                    border-color: #B08D3A;
+                    background-color: #127A73;
+                    border-color: #0F6560;
                 }
                 QPushButton:pressed {
-                    background-color: #020617;
-                    border-color: #000000;
+                    background-color: #0F6560;
                 }
             """)
         elif gold:
             self.setProperty("gold", "true")
             self.setStyleSheet("""
                 QPushButton {
-                    background-color: #B08D3A;
+                    background-color: #C68A32;
                     color: #FFFFFF;
-                    border: 1.5px solid #8C6A1D;
-                    border-radius: 6px;
+                    border: 1px solid #A87528;
+                    border-radius: 5px;
                     padding: 5px 14px;
                     font-size: 12px;
                     font-weight: 600;
                 }
                 QPushButton:hover {
-                    background-color: #9E7B2F;
-                    border-color: #6E5316;
+                    background-color: #A87528;
                 }
                 QPushButton:pressed {
-                    background-color: #785F23;
+                    background-color: #8A6120;
                 }
             """)
         elif danger:
@@ -291,16 +305,16 @@ class ActionButton(QPushButton):
             self.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
-                    color: #DC2626;
-                    border: 1.5px solid #FCA5A5;
-                    border-radius: 6px;
+                    color: #B94A48;
+                    border: 1px solid #FCA5A5;
+                    border-radius: 5px;
                     padding: 5px 14px;
                     font-size: 12px;
                     font-weight: 600;
                 }
                 QPushButton:hover {
                     background-color: #FEF2F2;
-                    border-color: #DC2626;
+                    border-color: #B94A48;
                 }
                 QPushButton:pressed {
                     background-color: #FEE2E2;
@@ -310,79 +324,100 @@ class ActionButton(QPushButton):
             self.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
-                    color: #0F172A;
-                    border: 1px solid #CBD5E1;
-                    border-radius: 6px;
+                    color: #17212D;
+                    border: 1px solid #DCE3E8;
+                    border-radius: 5px;
                     padding: 5px 14px;
                     font-size: 12px;
                     font-weight: 500;
                 }
                 QPushButton:hover {
-                    background-color: #FAF8F2;
-                    border-color: #E8DCBE;
+                    background-color: #F8FAFC;
+                    border-color: #CBD5E1;
                 }
                 QPushButton:pressed {
-                    background-color: #F1F5F9;
+                    background-color: #F3F5F7;
                 }
             """)
 
 
 class DocumentTypeCard(QFrame):
-    """Interactive hover box for document type selection & opening."""
+    """Interactive action card for document type selection & opening."""
 
     clicked = pyqtSignal()
 
     def __init__(self, title: str, description: str, formats: str, icon_name: str, parent=None):
         super().__init__(parent)
+        self._icon_name = icon_name
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setFixedHeight(128)
+        self.setFixedHeight(90)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self._hovered = False
+
         self.setStyleSheet("""
             DocumentTypeCard {
                 background-color: #FFFFFF;
-                border: 1px solid #D5DCE5;
-                border-radius: 6px;
-                padding: 12px;
+                border: 1px solid #DCE3E8;
+                border-radius: 8px;
             }
             DocumentTypeCard:hover {
-                background-color: #F8F3E9;
-                border: 1px solid #A77B35;
+                background-color: #F4FFFE;
+                border: 1.5px solid #168F86;
             }
         """)
 
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignCenter)
-        layout.setSpacing(4)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(18, 0, 20, 0)
+        row.setSpacing(16)
 
-        # Icon
-        icon_lbl = QLabel()
-        icon_lbl.setPixmap(get_icon(icon_name, "#A77B35", 26).pixmap(QSize(26, 26)))
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        layout.addWidget(icon_lbl)
-
-        # Title
-        t_lbl = QLabel(title)
-        t_lbl.setStyleSheet("font-size: 14px; font-weight: 700; color: #202B3C;")
-        t_lbl.setAlignment(Qt.AlignCenter)
-        layout.addWidget(t_lbl)
-
-        # Description
-        d_lbl = QLabel(description)
-        d_lbl.setStyleSheet("font-size: 12px; color: #64748B;")
-        d_lbl.setAlignment(Qt.AlignCenter)
-        layout.addWidget(d_lbl)
-
-        # Formats badge
-        f_lbl = QLabel(formats)
-        f_lbl.setStyleSheet("""
-            font-size: 11px; font-weight: 600;
-            color: #78350F;
-            background-color: #F8F3E9;
-            border: 1px solid #E5E9EF;
-            border-radius: 4px;
-            padding: 2px 8px;
+        # ── Left: icon in a tinted circle ──────────────────────
+        icon_wrap = QLabel()
+        icon_wrap.setFixedSize(48, 48)
+        icon_wrap.setAlignment(Qt.AlignCenter)
+        icon_wrap.setStyleSheet("""
+            background-color: #EAF4F3;
+            border-radius: 24px;
         """)
-        f_lbl.setAlignment(Qt.AlignCenter)
-        layout.addWidget(f_lbl)
+        icon_wrap.setPixmap(get_icon(icon_name, "#168F86", 22).pixmap(QSize(22, 22)))
+        row.addWidget(icon_wrap)
+
+        # ── Centre: text stack ──────────────────────────────────
+        text_col = QVBoxLayout()
+        text_col.setSpacing(3)
+        text_col.setContentsMargins(0, 0, 0, 0)
+
+        t_lbl = QLabel(title)
+        t_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #17212D;")
+        text_col.addWidget(t_lbl)
+
+        d_lbl = QLabel(description)
+        d_lbl.setStyleSheet("font-size: 11px; color: #8A9BAB;")
+        text_col.addWidget(d_lbl)
+
+        # Format tags row
+        tag_row = QHBoxLayout()
+        tag_row.setSpacing(5)
+        tag_row.setContentsMargins(0, 2, 0, 0)
+        for tag in [t.strip() for t in formats.replace("•", " ").split() if t.strip()]:
+            tag_lbl = QLabel(tag)
+            tag_lbl.setStyleSheet("""
+                font-size: 9px; font-weight: 700;
+                color: #168F86;
+                background-color: #EAF4F3;
+                border-radius: 3px;
+                padding: 1px 6px;
+            """)
+            tag_row.addWidget(tag_lbl)
+        tag_row.addStretch()
+        text_col.addLayout(tag_row)
+
+        row.addLayout(text_col, 1)
+
+        # ── Right: arrow ───────────────────────────────────────
+        arrow = QLabel("›")
+        arrow.setStyleSheet("font-size: 22px; color: #C5D1DA; font-weight: 300;")
+        arrow.setAlignment(Qt.AlignCenter)
+        row.addWidget(arrow)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:

@@ -32,14 +32,15 @@ def sanitize_metadata(file_path: str, output_path: str) -> bool:
     """
     if not os.path.exists(file_path):
         return False
-        
-    # Prevent accidental overwrite of original evidence
-    if os.path.abspath(file_path) == os.path.abspath(output_path):
+
+    # Case-insensitive & symlink-safe overwrite protection
+    if os.path.normcase(os.path.realpath(file_path)) == os.path.normcase(os.path.realpath(output_path)):
         logger.error("Refusing to sanitize in-place: original evidence must remain immutable.")
         return False
 
     try:
         if file_path.lower().endswith('.pdf'):
+            doc = None
             try:
                 try:
                     import pymupdf as fitz
@@ -47,18 +48,31 @@ def sanitize_metadata(file_path: str, output_path: str) -> bool:
                     import fitz  # type: ignore
                 doc = fitz.open(file_path)
                 doc.set_metadata({})
+                try:
+                    doc.del_xml_metadata()
+                except Exception:
+                    pass
                 doc.save(output_path, garbage=4, clean=True)
-                doc.close()
                 return True
             except Exception as e:
                 logger.error(f"Failed to sanitize PDF: {e}")
                 return False
+            finally:
+                if doc is not None:
+                    try:
+                        doc.close()
+                    except Exception:
+                        pass
         else:
+            Image.MAX_IMAGE_PIXELS = 120_000_000
             with Image.open(file_path) as img:
-                if img.mode in ('RGBA', 'P'):
+                ext = os.path.splitext(output_path)[1].lower()
+                if ext in ('.jpg', '.jpeg') and img.mode in ('RGBA', 'P', 'LA'):
                     img = img.convert('RGB')
-                
-                # Save without exif or metadata
+                elif img.mode == 'P':
+                    img = img.convert('RGBA')
+
+                # Rebuild raw pixel raster without EXIF/XMP/IPTC/ICC chunks
                 data = list(img.getdata())
                 image_without_exif = Image.new(img.mode, img.size)
                 image_without_exif.putdata(data)

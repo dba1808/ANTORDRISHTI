@@ -1,7 +1,7 @@
 """
 Antordrishti — Navigation Panel
 Left forensic sidebar with structured module groupings,
-clean typography, active gold indicators, and quick document actions.
+clean typography, institutional teal active indicators, and quick document actions.
 """
 
 from PyQt5.QtWidgets import (
@@ -17,39 +17,41 @@ from app.constants import NavPage
 
 
 class QuickAccessCard(QPushButton):
-    """Compact hover card for quick document adding."""
+    """Crisp 36px bordered action button for quick document intake."""
 
     def __init__(self, title: str, subtitle: str, icon_name: str, parent=None):
         super().__init__(parent)
         self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setFixedHeight(48)
-        self.setIcon(get_icon(icon_name, "#A77B35"))
-        self.setIconSize(QSize(18, 18))
-        self.setText(f" {title}\n  {subtitle}")
+        self.setFixedHeight(36)
+        self.setToolTip(f"{title} — {subtitle}")
+        self.setIcon(get_icon(icon_name, "#229D91", 16))
+        self.setIconSize(QSize(16, 16))
+        self.setText(f"  {title}")
         self.setStyleSheet("""
             QPushButton {
-                background-color: #F5F7FA;
-                border: 1px solid #D5DCE5;
-                border-radius: 5px;
+                background-color: #FFFFFF;
+                border: 1px solid #DCE3E8;
+                border-radius: 4px;
                 text-align: left;
-                padding: 5px 12px;
+                padding: 0px 10px;
                 font-size: 12px;
                 font-weight: 600;
-                color: #202B3C;
+                color: #17212D;
             }
             QPushButton:hover {
-                background-color: #F8F3E9;
-                border: 1px solid #A77B35;
-                color: #202B3C;
+                background-color: #E8F5F4;
+                border: 1px solid #229D91;
+                color: #1B7E74;
             }
             QPushButton:pressed {
-                background-color: #F4F0E7;
+                background-color: #D1EDE8;
+                border-color: #1B7E74;
             }
         """)
 
 
 class NavItem(QPushButton):
-    """Single navigation item with icon, dark charcoal text, and restrained muted bronze indicator on selection."""
+    """Single navigation item with icon, clean text, and teal left indicator on selection."""
 
     def __init__(self, page_id: str, display_text: str, icon_name: str, parent=None):
         super().__init__(parent)
@@ -57,42 +59,43 @@ class NavItem(QPushButton):
         self.display_text = display_text
         self.icon_name = icon_name
 
+        self.setProperty("navItem", "true")
         self.setText(f"  {display_text}")
-        self.setIcon(get_icon(icon_name, "#64748B"))
+        self.setIcon(get_icon(icon_name, "#71808E", 16))
         self.setIconSize(QSize(16, 16))
         self.setCheckable(True)
-        self.setFixedHeight(36)
+        self.setFixedHeight(34)
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setStyleSheet(self._make_style())
         self.toggled.connect(self._on_toggled)
 
     def _on_toggled(self, checked: bool):
-        color = "#A77B35" if checked else "#64748B"
-        self.setIcon(get_icon(self.icon_name, color))
+        color = "#229D91" if checked else "#71808E"
+        self.setIcon(get_icon(self.icon_name, color, 16))
 
     def _make_style(self):
         return """
             QPushButton {
                 background: transparent;
                 border: 1px solid transparent;
-                border-radius: 5px;
+                border-radius: 4px;
                 text-align: left;
-                padding: 0 12px;
+                padding: 0 10px;
                 margin: 1px 8px;
-                font-size: 13px;
+                font-size: 12.5px;
                 font-weight: 500;
-                color: #202B3C;
+                color: #4A5568;
             }
             QPushButton:hover {
-                background-color: #F5F7FA;
-                border: 1px solid #E5E9EF;
-                color: #202B3C;
+                background-color: #F8FAFC;
+                border: 1px solid #E8EEF3;
+                color: #17212D;
             }
             QPushButton:checked {
-                background-color: #F4F0E7;
-                border: 1px solid #D5DCE5;
-                border-left: 3.5px solid #A77B35;
-                color: #202B3C;
+                background-color: #E8F5F4;
+                border: 1px solid #B8E2DE;
+                border-left: 3px solid #229D91;
+                color: #17212D;
                 font-weight: 600;
             }
         """
@@ -107,11 +110,13 @@ class NavigationPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(236)
+        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setMinimumWidth(200)
+        self.setMaximumWidth(280)
         self.setStyleSheet("""
             NavigationPanel {
                 background-color: #FFFFFF;
-                border-right: 1px solid #D5DCE5;
+                border-right: 1px solid #DCE3E8;
             }
         """)
 
@@ -119,53 +124,22 @@ class NavigationPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── App Branding Header ───────────────────────────────
-        brand = QWidget()
-        brand.setFixedHeight(74)
-        brand.setStyleSheet("""
-            background-color: #FFFFFF;
-            border-bottom: 1px solid #E5E9EF;
-        """)
-        brand_layout = QVBoxLayout(brand)
-        brand_layout.setContentsMargins(16, 14, 16, 10)
-        brand_layout.setSpacing(3)
-
-        app_title = QLabel("অন্তর্দৃষ্টি | ANTORDRISHTI")
-        app_title.setStyleSheet("""
-            font-size: 14px;
-            font-weight: 800;
-            color: #202B3C;
-            letter-spacing: 0.8px;
-        """)
-        brand_layout.addWidget(app_title)
-
-        app_sub = QLabel("Document Forensic & Authenticity Suite")
-        app_sub.setStyleSheet("""
-            font-size: 10px;
-            color: #64748B;
-            font-weight: 500;
-            letter-spacing: 0.4px;
-        """)
-        brand_layout.addWidget(app_sub)
-
-        layout.addWidget(brand)
-
         # ── Quick Add Document Section ────────────────────────
         quick_sec = QWidget()
         quick_sec.setStyleSheet("""
-            background-color: #FFFFFF;
-            border-bottom: 1px solid #E5E9EF;
+            background-color: #F8FAFC;
+            border-bottom: 1px solid #DCE3E8;
         """)
         quick_layout = QVBoxLayout(quick_sec)
-        quick_layout.setContentsMargins(12, 10, 12, 10)
+        quick_layout.setContentsMargins(10, 10, 10, 10)
         quick_layout.setSpacing(6)
 
         sec_title = QLabel("ADD EVIDENCE")
         sec_title.setStyleSheet("""
-            font-size: 11px;
+            font-size: 10px;
             font-weight: 700;
-            color: #64748B;
-            letter-spacing: 0.8px;
+            color: #71808E;
+            letter-spacing: 0.6px;
             padding-left: 2px;
         """)
         quick_layout.addWidget(sec_title)
@@ -229,16 +203,16 @@ class NavigationPanel(QWidget):
             if grp_idx > 0:
                 sep = QFrame()
                 sep.setFrameShape(QFrame.HLine)
-                sep.setStyleSheet("background-color: #E5E9EF; max-height: 1px; margin: 8px 14px; border: none;")
+                sep.setStyleSheet("background-color: #E8EEF3; max-height: 1px; margin: 7px 14px; border: none;")
                 self._nav_layout.addWidget(sep)
 
             lbl = QLabel(group_name)
             lbl.setStyleSheet("""
-                font-size: 11px;
+                font-size: 10px;
                 font-weight: 700;
-                color: #64748B;
-                letter-spacing: 0.8px;
-                padding: 10px 16px 4px 16px;
+                color: #71808E;
+                letter-spacing: 0.6px;
+                padding: 8px 16px 4px 16px;
             """)
             self._nav_layout.addWidget(lbl)
 

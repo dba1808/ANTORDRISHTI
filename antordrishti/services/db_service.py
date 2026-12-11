@@ -7,8 +7,11 @@ import os
 import sqlite3
 import logging
 import json
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 
 logger = logging.getLogger("antordrishti")
 
@@ -47,37 +50,127 @@ def _resolve_db_path() -> str:
 _DB_PATH = _resolve_db_path()
 
 
-def _get_connection(db_path: str = _DB_PATH) -> sqlite3.Connection:
-    """Get a SQLite connection with row factory."""
+def _configure_sqlite_connection(db_path: str) -> sqlite3.Connection:
+    """Open and configure a thread-owned SQLite connection (never shared across threads)."""
+    resolved = os.path.abspath(db_path)
+    parent = os.path.dirname(resolved)
     try:
-        os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        conn = sqlite3.connect(db_path, check_same_thread=False, timeout=5.0)
-    except (sqlite3.OperationalError, PermissionError, OSError):
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        conn = sqlite3.connect(resolved, check_same_thread=True, timeout=15.0)
+    except (sqlite3.OperationalError, PermissionError, OSError) as exc:
+        logger.warning(f"Falling back to temp database path due to {exc}")
         import tempfile
-        db_path = os.path.join(tempfile.gettempdir(), "antordrishti.db")
-        conn = sqlite3.connect(db_path, check_same_thread=False, timeout=5.0)
+        fallback = os.path.join(tempfile.gettempdir(), "antordrishti", "antordrishti.db")
+        os.makedirs(os.path.dirname(fallback), exist_ok=True)
+        conn = sqlite3.connect(fallback, check_same_thread=True, timeout=15.0)
 
     conn.row_factory = sqlite3.Row
     try:
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.execute("PRAGMA journal_mode=WAL;")
-    except Exception:
-        pass
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    except Exception as exc:
+        logger.debug(f"SQLite PRAGMA setup notice: {exc}")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
 
 class DatabaseService:
-    """SQLite-backed persistence for Antordrishti."""
+    """Thread-safe, WAL-enabled SQLite persistence for Antordrishti."""
 
-    def __init__(self, db_path: str = _DB_PATH):
-        self._db_path = db_path
-        self._conn = _get_connection(db_path)
+    def __init__(self, db_path: Optional[str] = None):
+        self._db_path = db_path or _resolve_db_path()
+        self._local = threading.local()
+        self._connections: Dict[int, sqlite3.Connection] = {}
+        self._conn_lock = threading.RLock()
+        self._write_lock = threading.RLock()
+        self._closed = False
+        self._shutting_down = False
         self._init_schema()
-        logger.info(f"Database initialized: {db_path}")
+        logger.info(f"Database initialized: {self._db_path}")
+
+    def get_connection(self) -> sqlite3.Connection:
+        """Return a SQLite connection owned strictly by the calling thread."""
+        with self._conn_lock:
+            if self._closed:
+                raise RuntimeError("DatabaseService is already closed.")
+            conn = getattr(self._local, "conn", None)
+            if conn is not None:
+                return conn
+            conn = _configure_sqlite_connection(self._db_path)
+            self._local.conn = conn
+            self._connections[threading.get_ident()] = conn
+            return conn
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        """Thread-local connection accessor preserving backward compatibility."""
+        return self.get_connection()
+
+    @contextmanager
+    def _transaction(self, retries: int = 4):
+        """
+        Execute a serialized write transaction with explicit BEGIN IMMEDIATE,
+        bounded backoff on transient lock errors, and guaranteed rollback on error.
+        """
+        with self._write_lock:
+            if self._shutting_down or self._closed:
+                raise RuntimeError("Database writes blocked during shutdown or after close.")
+            conn = self.get_connection()
+            started = False
+            last_err: Optional[Exception] = None
+            for attempt in range(retries + 1):
+                try:
+                    if not conn.in_transaction:
+                        conn.execute("BEGIN IMMEDIATE")
+                    started = True
+                    break
+                except sqlite3.OperationalError as e:
+                    last_err = e
+                    msg = str(e).lower()
+                    if ("locked" in msg or "busy" in msg) and attempt < retries:
+                        time.sleep(0.05 * (2 ** attempt))
+                        continue
+                    raise
+            if not started and last_err:
+                raise last_err
+            try:
+                yield conn
+                if conn.in_transaction:
+                    conn.commit()
+            except Exception:
+                try:
+                    if conn.in_transaction:
+                        conn.rollback()
+                except Exception as rb_err:
+                    logger.error(f"Rollback failed: {rb_err}")
+                raise
+
+    def close_current_thread_connection(self) -> None:
+        """Close the SQLite connection owned by the calling thread, if open."""
+        tid = threading.get_ident()
+        with self._conn_lock:
+            conn = self._connections.pop(tid, None)
+            if getattr(self._local, "conn", None) is not None:
+                self._local.conn = None
+        if conn is not None:
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+                conn.close()
+            except Exception as exc:
+                logger.debug(f"Thread DB close notice: {exc}")
+
+    def begin_shutdown(self) -> None:
+        """Mark database as shutting down after acquiring write lock so active writes finish cleanly."""
+        with self._write_lock:
+            self._shutting_down = True
 
     def _init_schema(self):
         """Create tables if they don't exist."""
-        self._conn.executescript("""
+        with self._write_lock:
+            self.get_connection().executescript("""
             CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER PRIMARY KEY
             );
@@ -247,77 +340,116 @@ class DatabaseService:
                 value TEXT DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS histogram_analyses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                analysis_run_id TEXT UNIQUE NOT NULL,
+                case_id TEXT NOT NULL DEFAULT '',
+                evidence_id TEXT NOT NULL DEFAULT '',
+                file_path TEXT NOT NULL DEFAULT '',
+                sha256 TEXT NOT NULL DEFAULT '',
+                representation TEXT NOT NULL DEFAULT 'original',
+                source_label TEXT NOT NULL DEFAULT 'Original Evidence',
+                page_number INTEGER NOT NULL DEFAULT 0,
+                dpi INTEGER NOT NULL DEFAULT 150,
+                roi_key TEXT NOT NULL DEFAULT '',
+                bins INTEGER NOT NULL DEFAULT 256,
+                bit_depth INTEGER NOT NULL DEFAULT 8,
+                width INTEGER DEFAULT 0,
+                height INTEGER DEFAULT 0,
+                color_mode TEXT DEFAULT '',
+                total_pixels INTEGER DEFAULT 0,
+                is_grayscale INTEGER DEFAULT 0,
+                histograms_json TEXT NOT NULL DEFAULT '{}',
+                stats_json TEXT NOT NULL DEFAULT '{}',
+                computed_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_meta_evidence ON metadata_examinations(evidence_id);
             CREATE INDEX IF NOT EXISTS idx_meta_case ON metadata_examinations(case_id);
+            CREATE INDEX IF NOT EXISTS idx_meta_lookup ON metadata_examinations(evidence_id, sha256);
+            CREATE INDEX IF NOT EXISTS idx_hist_lookup ON histogram_analyses(evidence_id, sha256, representation, page_number, dpi, roi_key);
+            CREATE INDEX IF NOT EXISTS idx_hist_case ON histogram_analyses(case_id);
             CREATE INDEX IF NOT EXISTS idx_evidence_case ON evidence_items(case_id);
             CREATE INDEX IF NOT EXISTS idx_evidence_path ON evidence_items(file_path);
             CREATE INDEX IF NOT EXISTS idx_ocr_evidence ON ocr_results(evidence_id);
+            CREATE INDEX IF NOT EXISTS idx_ocr_case ON ocr_results(case_id, evidence_id);
+            CREATE INDEX IF NOT EXISTS idx_ocr_runs_ev ON ocr_runs(evidence_id, case_id);
             CREATE INDEX IF NOT EXISTS idx_history_evidence ON processing_history(evidence_id);
             CREATE INDEX IF NOT EXISTS idx_recent_opened ON recent_files(opened_at DESC);
+            INSERT OR IGNORE INTO schema_version (version) VALUES (2);
         """)
-        # Safe schema migration for older databases
-        self._ensure_column("cases", "case_name", "TEXT DEFAULT ''")
-        self._ensure_column("evidence_items", "imported_at", "TEXT DEFAULT ''")
-        self._ensure_column("evidence_items", "file_type", "TEXT DEFAULT ''")
-        self._ensure_column("evidence_items", "file_size", "INTEGER DEFAULT 0")
-        self._ensure_column("evidence_items", "mime_type", "TEXT DEFAULT ''")
-        self._ensure_column("evidence_items", "page_count", "INTEGER DEFAULT 1")
-        self._ensure_column("evidence_items", "width", "INTEGER DEFAULT 0")
-        self._ensure_column("evidence_items", "height", "INTEGER DEFAULT 0")
-        self._ensure_column("ocr_results", "document_mode", "TEXT DEFAULT 'printed'")
-        self._ensure_column("ocr_results", "page_classification", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "examiner_edited_text", "TEXT DEFAULT ''")
+        with self._write_lock:
+            conn = self.get_connection()
+            # Safe schema migration for older databases
+            self._ensure_column("cases", "case_name", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("evidence_items", "imported_at", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("evidence_items", "file_type", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("evidence_items", "file_size", "INTEGER DEFAULT 0", conn=conn)
+            self._ensure_column("evidence_items", "mime_type", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("evidence_items", "page_count", "INTEGER DEFAULT 1", conn=conn)
+            self._ensure_column("evidence_items", "width", "INTEGER DEFAULT 0", conn=conn)
+            self._ensure_column("evidence_items", "height", "INTEGER DEFAULT 0", conn=conn)
+            self._ensure_column("ocr_results", "document_mode", "TEXT DEFAULT 'printed'", conn=conn)
+            self._ensure_column("ocr_results", "page_classification", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "examiner_edited_text", "TEXT DEFAULT ''", conn=conn)
 
-        # Migrate existing case names and titles safely
-        try:
-            self._conn.execute("""
-                UPDATE cases SET case_name = title 
-                WHERE (case_name IS NULL OR case_name = '') AND (title IS NOT NULL AND title != '')
-            """)
-            self._conn.execute("""
-                UPDATE cases SET title = case_name 
-                WHERE (title IS NULL OR title = '') AND (case_name IS NOT NULL AND case_name != '')
-            """)
-        except Exception as e:
-            logger.debug(f"Case name migration notice: {e}")
+            # Migrate existing case names and titles safely
+            try:
+                conn.execute("""
+                    UPDATE cases SET case_name = title 
+                    WHERE (case_name IS NULL OR case_name = '') AND (title IS NOT NULL AND title != '')
+                """)
+                conn.execute("""
+                    UPDATE cases SET title = case_name 
+                    WHERE (title IS NULL OR title = '') AND (case_name IS NOT NULL AND case_name != '')
+                """)
+            except Exception as e:
+                logger.debug(f"Case name migration notice: {e}")
 
-        self._ensure_column("ocr_results", "raw_text", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "normalized_text", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "model", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "processing_time", "REAL DEFAULT 0")
-        self._ensure_column("ocr_results", "preprocessing_info", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "integrity_snapshot", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "examination_started", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "examination_completed", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_results", "ocr_provenance", "TEXT DEFAULT ''")
+            self._ensure_column("ocr_results", "raw_text", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "normalized_text", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "model", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "processing_time", "REAL DEFAULT 0", conn=conn)
+            self._ensure_column("ocr_results", "preprocessing_info", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "integrity_snapshot", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "examination_started", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "examination_completed", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_results", "ocr_provenance", "TEXT DEFAULT ''", conn=conn)
 
-        self._ensure_column("ocr_runs", "evidence_id", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_runs", "case_id", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_runs", "preprocessing_config", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_runs", "started_at", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_runs", "completed_at", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_runs", "integrity_sha256", "TEXT DEFAULT ''")
-        
-        self._ensure_column("ocr_regions", "page_number", "INTEGER DEFAULT 1")
-        self._ensure_column("ocr_regions", "region_id", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_regions", "region_type", "TEXT DEFAULT 'text'")
-        self._ensure_column("ocr_regions", "reading_order", "INTEGER DEFAULT 0")
-        self._ensure_column("ocr_regions", "script", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_regions", "language", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_regions", "candidate_languages", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_regions", "language_status", "TEXT DEFAULT 'IDENTIFIED'")
-        self._ensure_column("ocr_regions", "language_confidence", "REAL DEFAULT 0")
-        self._ensure_column("ocr_regions", "model_version", "TEXT DEFAULT ''")
-        self._ensure_column("ocr_regions", "warnings", "TEXT DEFAULT ''")
+            self._ensure_column("ocr_runs", "evidence_id", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_runs", "case_id", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_runs", "preprocessing_config", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_runs", "started_at", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_runs", "completed_at", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_runs", "integrity_sha256", "TEXT DEFAULT ''", conn=conn)
+            
+            self._ensure_column("ocr_regions", "page_number", "INTEGER DEFAULT 1", conn=conn)
+            self._ensure_column("ocr_regions", "region_id", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_regions", "region_type", "TEXT DEFAULT 'text'", conn=conn)
+            self._ensure_column("ocr_regions", "reading_order", "INTEGER DEFAULT 0", conn=conn)
+            self._ensure_column("ocr_regions", "script", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_regions", "language", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_regions", "candidate_languages", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_regions", "language_status", "TEXT DEFAULT 'IDENTIFIED'", conn=conn)
+            self._ensure_column("ocr_regions", "language_confidence", "REAL DEFAULT 0", conn=conn)
+            self._ensure_column("ocr_regions", "model_version", "TEXT DEFAULT ''", conn=conn)
+            self._ensure_column("ocr_regions", "warnings", "TEXT DEFAULT ''", conn=conn)
 
-        self._conn.commit()
+            self._ensure_column("metadata_examinations", "schema_version", "INTEGER DEFAULT 1", conn=conn)
+            self._ensure_column("metadata_examinations", "engine_info_json", "TEXT DEFAULT '{}'", conn=conn)
+            self._ensure_column("metadata_examinations", "gps_json", "TEXT DEFAULT '{}'", conn=conn)
+            self._ensure_column("metadata_examinations", "findings_json", "TEXT DEFAULT '[]'", conn=conn)
 
-    def _ensure_column(self, table: str, column: str, definition: str) -> None:
+            conn.commit()
+
+    def _ensure_column(self, table: str, column: str, definition: str,
+                       conn: Optional[sqlite3.Connection] = None) -> None:
         """Add a column for older local databases if it is missing."""
-        rows = self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+        c = conn or self.get_connection()
+        rows = c.execute(f"PRAGMA table_info({table})").fetchall()
         existing = {row["name"] for row in rows}
         if column not in existing:
-            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     # ── Case Operations ──────────────────────────────────────
 
@@ -326,27 +458,27 @@ class DatabaseService:
         try:
             now = datetime.now().isoformat()
             canonical_name = str(case_data.get("case_name") or case_data.get("title") or "")
-            self._conn.execute(
-                """INSERT INTO cases
-                   (case_id, case_name, title, examiner, organization, description,
-                    reference_number, date, notes, status, created_at, modified_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    case_data.get("case_id", ""),
-                    canonical_name,
-                    canonical_name,
-                    case_data.get("examiner") or case_data.get("examiner_name") or "",
-                    case_data.get("organization", ""),
-                    case_data.get("description", ""),
-                    case_data.get("reference_number", ""),
-                    case_data.get("date", ""),
-                    case_data.get("notes", ""),
-                    str(case_data.get("status") or "OPEN").upper(),
-                    case_data.get("created_at") or now,
-                    case_data.get("modified_at") or now,
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO cases
+                       (case_id, case_name, title, examiner, organization, description,
+                        reference_number, date, notes, status, created_at, modified_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        case_data.get("case_id", ""),
+                        canonical_name,
+                        canonical_name,
+                        case_data.get("examiner") or case_data.get("examiner_name") or "",
+                        case_data.get("organization", ""),
+                        case_data.get("description", ""),
+                        case_data.get("reference_number", ""),
+                        case_data.get("date", ""),
+                        case_data.get("notes", ""),
+                        str(case_data.get("status") or "OPEN").upper(),
+                        case_data.get("created_at") or now,
+                        case_data.get("modified_at") or now,
+                    )
                 )
-            )
-            self._conn.commit()
             logger.info(f"Case created in DB: {case_data.get('case_id')} ({canonical_name})")
             return True
         except sqlite3.IntegrityError:
@@ -359,13 +491,14 @@ class DatabaseService:
     def get_cases(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
         """Retrieve all cases, optionally filtered by status."""
         try:
+            conn = self.get_connection()
             if status:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT * FROM cases WHERE status = ? ORDER BY modified_at DESC",
                     (status,)
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT * FROM cases ORDER BY modified_at DESC"
                 ).fetchall()
             return [dict(row) for row in rows]
@@ -376,7 +509,7 @@ class DatabaseService:
     def get_case(self, case_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve a single case by case_id."""
         try:
-            row = self._conn.execute(
+            row = self.get_connection().execute(
                 "SELECT * FROM cases WHERE case_id = ?", (case_id,)
             ).fetchone()
             return dict(row) if row else None
@@ -402,20 +535,23 @@ class DatabaseService:
             set_clause = ", ".join(f"{k} = ?" for k in filtered)
             values = list(filtered.values()) + [case_id]
 
-            self._conn.execute(
-                f"UPDATE cases SET {set_clause} WHERE case_id = ?", values
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    f"UPDATE cases SET {set_clause} WHERE case_id = ?", values
+                )
             return True
         except Exception as e:
             logger.error(f"Error updating case {case_id}: {e}")
             return False
 
     def delete_case(self, case_id: str) -> bool:
-        """Delete a case and its evidence items."""
+        """Delete a case and all associated evidence/analysis records atomically."""
         try:
-            self._conn.execute("DELETE FROM cases WHERE case_id = ?", (case_id,))
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute("DELETE FROM ocr_results WHERE case_id = ?", (case_id,))
+                conn.execute("DELETE FROM processing_history WHERE case_id = ?", (case_id,))
+                conn.execute("DELETE FROM histogram_analyses WHERE case_id = ?", (case_id,))
+                conn.execute("DELETE FROM cases WHERE case_id = ?", (case_id,))
             logger.info(f"Case deleted: {case_id}")
             return True
         except Exception as e:
@@ -426,13 +562,13 @@ class DatabaseService:
         """Add an event to the case timeline."""
         try:
             now = datetime.now().isoformat()
-            self._conn.execute(
-                """INSERT INTO case_events
-                   (case_id, evidence_id, event_type, description, timestamp)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (case_id, evidence_id, event_type, description, now)
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO case_events
+                       (case_id, evidence_id, event_type, description, timestamp)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (case_id, evidence_id, event_type, description, now)
+                )
             return True
         except Exception as e:
             logger.error(f"Error adding case event: {e}")
@@ -485,40 +621,40 @@ class DatabaseService:
     # ── Evidence Operations ──────────────────────────────────
 
     def add_evidence(self, evidence_data: Dict[str, Any]) -> bool:
-        """Insert an evidence item."""
+        """Insert an evidence item atomically."""
         try:
             now = datetime.now().isoformat()
-            self._conn.execute(
-                """INSERT INTO evidence_items
-                   (case_id, evidence_id, name, evidence_type, source,
-                    file_path, sha256, md5, status, notes, reviewed, relevant,
-                    created_at, imported_at, file_type, file_size,
-                    mime_type, page_count, width, height)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    evidence_data.get("case_id", ""),
-                    evidence_data.get("evidence_id", ""),
-                    evidence_data.get("name", ""),
-                    evidence_data.get("evidence_type", "Original Evidence"),
-                    evidence_data.get("source", ""),
-                    evidence_data.get("file_path", ""),
-                    evidence_data.get("sha256", ""),
-                    evidence_data.get("md5", ""),
-                    evidence_data.get("status", "Pending"),
-                    evidence_data.get("notes", ""),
-                    1 if evidence_data.get("reviewed") else 0,
-                    1 if evidence_data.get("relevant") else 0,
-                    now,
-                    evidence_data.get("imported_at", now),
-                    evidence_data.get("file_type", ""),
-                    int(evidence_data.get("file_size", 0) or 0),
-                    str(evidence_data.get("mime_type", "") or ""),
-                    int(evidence_data.get("page_count", 1) or 1),
-                    int(evidence_data.get("width", 0) or 0),
-                    int(evidence_data.get("height", 0) or 0),
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO evidence_items
+                       (case_id, evidence_id, name, evidence_type, source,
+                        file_path, sha256, md5, status, notes, reviewed, relevant,
+                        created_at, imported_at, file_type, file_size,
+                        mime_type, page_count, width, height)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        evidence_data.get("case_id", ""),
+                        evidence_data.get("evidence_id", ""),
+                        evidence_data.get("name", ""),
+                        evidence_data.get("evidence_type", "Original Evidence"),
+                        evidence_data.get("source", ""),
+                        evidence_data.get("file_path", ""),
+                        evidence_data.get("sha256", ""),
+                        evidence_data.get("md5", ""),
+                        evidence_data.get("status", "Pending"),
+                        evidence_data.get("notes", ""),
+                        1 if evidence_data.get("reviewed") else 0,
+                        1 if evidence_data.get("relevant") else 0,
+                        now,
+                        evidence_data.get("imported_at", now),
+                        evidence_data.get("file_type", ""),
+                        int(evidence_data.get("file_size", 0) or 0),
+                        str(evidence_data.get("mime_type", "") or ""),
+                        int(evidence_data.get("page_count", 1) or 1),
+                        int(evidence_data.get("width", 0) or 0),
+                        int(evidence_data.get("height", 0) or 0),
+                    )
                 )
-            )
-            self._conn.commit()
             logger.info(f"Evidence added: {evidence_data.get('evidence_id')}")
             return True
         except Exception as e:
@@ -528,11 +664,23 @@ class DatabaseService:
     def get_evidence_by_path(self, case_id: str, file_path: str) -> Optional[Dict[str, Any]]:
         """Return an evidence item for a case/path pair if already imported."""
         try:
-            row = self._conn.execute(
+            conn = self.get_connection()
+            row = conn.execute(
                 "SELECT * FROM evidence_items WHERE case_id = ? AND file_path = ?",
                 (case_id, file_path)
             ).fetchone()
-            return dict(row) if row else None
+            if row:
+                return dict(row)
+            target_norm = os.path.normcase(os.path.abspath(file_path)) if file_path else ""
+            if target_norm:
+                rows = conn.execute(
+                    "SELECT * FROM evidence_items WHERE case_id = ?", (case_id,)
+                ).fetchall()
+                for r in rows:
+                    rp = str(r["file_path"] or "")
+                    if rp and os.path.normcase(os.path.abspath(rp)) == target_norm:
+                        return dict(r)
+            return None
         except Exception as e:
             logger.error(f"Error fetching evidence by path: {e}")
             return None
@@ -580,11 +728,12 @@ class DatabaseService:
 
     def update_evidence(self, evidence_id: str, case_id: str,
                         updates: Dict[str, Any]) -> bool:
-        """Update an evidence item's fields."""
+        """Update an evidence item's fields atomically."""
         try:
             allowed = {"name", "evidence_type", "source", "status",
                        "notes", "reviewed", "relevant", "sha256", "md5",
-                       "file_type", "file_size", "imported_at"}
+                       "file_type", "file_size", "mime_type", "page_count",
+                       "width", "height", "imported_at"}
             filtered = {k: v for k, v in updates.items() if k in allowed}
             if not filtered:
                 return False
@@ -592,25 +741,45 @@ class DatabaseService:
             set_clause = ", ".join(f"{k} = ?" for k in filtered)
             values = list(filtered.values()) + [evidence_id, case_id]
 
-            self._conn.execute(
-                f"UPDATE evidence_items SET {set_clause} "
-                f"WHERE evidence_id = ? AND case_id = ?",
-                values
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    f"UPDATE evidence_items SET {set_clause} "
+                    f"WHERE evidence_id = ? AND case_id = ?",
+                    values
+                )
             return True
         except Exception as e:
             logger.error(f"Error updating evidence {evidence_id}: {e}")
             return False
 
     def delete_evidence(self, evidence_id: str, case_id: str) -> bool:
-        """Delete an evidence item."""
+        """Delete an evidence item and associated analysis rows atomically."""
         try:
-            self._conn.execute(
-                "DELETE FROM evidence_items WHERE evidence_id = ? AND case_id = ?",
-                (evidence_id, case_id)
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    "DELETE FROM ocr_results WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
+                conn.execute(
+                    "DELETE FROM metadata_examinations WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
+                conn.execute(
+                    "DELETE FROM histogram_analyses WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
+                conn.execute(
+                    "DELETE FROM processing_history WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
+                conn.execute(
+                    "DELETE FROM case_events WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
+                conn.execute(
+                    "DELETE FROM evidence_items WHERE evidence_id = ? AND case_id = ?",
+                    (evidence_id, case_id)
+                )
             return True
         except Exception as e:
             logger.error(f"Error deleting evidence {evidence_id}: {e}")
@@ -620,29 +789,25 @@ class DatabaseService:
 
     def add_recent_file(self, file_path: str, file_name: str = "",
                         file_type: str = "") -> bool:
-        """Track a recently opened file. Maintains max 15 entries."""
+        """Track a recently opened file. Maintains max 15 entries atomically."""
         try:
             now = datetime.now().isoformat()
             if not file_name:
                 file_name = os.path.basename(file_path)
 
-            # Remove duplicate if exists
-            self._conn.execute(
-                "DELETE FROM recent_files WHERE file_path = ?", (file_path,)
-            )
-
-            self._conn.execute(
-                """INSERT INTO recent_files (file_path, file_name, file_type, opened_at)
-                   VALUES (?, ?, ?, ?)""",
-                (file_path, file_name, file_type, now)
-            )
-
-            # Keep only last 15
-            self._conn.execute(
-                """DELETE FROM recent_files WHERE id NOT IN
-                   (SELECT id FROM recent_files ORDER BY opened_at DESC LIMIT 15)"""
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    "DELETE FROM recent_files WHERE file_path = ?", (file_path,)
+                )
+                conn.execute(
+                    """INSERT INTO recent_files (file_path, file_name, file_type, opened_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (file_path, file_name, file_type, now)
+                )
+                conn.execute(
+                    """DELETE FROM recent_files WHERE id NOT IN
+                       (SELECT id FROM recent_files ORDER BY opened_at DESC LIMIT 15)"""
+                )
             return True
         except Exception as e:
             logger.error(f"Error adding recent file: {e}")
@@ -663,118 +828,126 @@ class DatabaseService:
     # ── OCR and Processing History ───────────────────────────
 
     def save_ocr_result(self, case_id: str, evidence_id: str, result: Any) -> bool:
-        """Persist a complete OCR result, preserving evidence relationships and runs."""
+        """Persist a complete OCR result atomically, preserving evidence relationships and runs."""
         try:
             now = datetime.now().isoformat()
             doc_mode = getattr(result, "document_mode", "printed")
-            
-            # Fetch any existing examiner edits so they aren't lost on rerun
-            existing_edits: Dict[int, str] = {}
-            try:
-                rows = self._conn.execute(
-                    "SELECT page_number, examiner_edited_text FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
+            integrity_sha = str(getattr(result, "integrity_sha256", "") or "")
+            started_at = str(getattr(result, "examination_started", "") or now)
+            completed_at = str(getattr(result, "examination_completed", "") or now)
+
+            with self._transaction() as conn:
+                # Fetch any existing examiner edits so they aren't lost on rerun
+                existing_edits: Dict[int, str] = {}
+                try:
+                    rows = conn.execute(
+                        "SELECT page_number, examiner_edited_text FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
+                        (case_id, evidence_id)
+                    ).fetchall()
+                    for r in rows:
+                        if r["examiner_edited_text"]:
+                            existing_edits[int(r["page_number"])] = r["examiner_edited_text"]
+                except Exception:
+                    pass
+
+                conn.execute(
+                    "DELETE FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
                     (case_id, evidence_id)
-                ).fetchall()
-                for r in rows:
-                    if r["examiner_edited_text"]:
-                        existing_edits[int(r["page_number"])] = r["examiner_edited_text"]
-            except Exception:
-                pass
-
-            self._conn.execute(
-                "DELETE FROM ocr_results WHERE case_id = ? AND evidence_id = ?",
-                (case_id, evidence_id)
-            )
-
-            for page in getattr(result, "page_results", []):
-                lang = getattr(page, "language_result", None)
-                script = getattr(page, "script_result", None)
-                page_num = getattr(page, "page_number", 1)
-                edited_text = getattr(page, "examiner_edited_text", "") or existing_edits.get(page_num, "")
-
-                detected_lang = getattr(lang, "language", "") if lang else getattr(result, "overall_language", "")
-                lang_conf = float(getattr(lang, "confidence", 0.0) if lang else getattr(result, "overall_confidence", 0.0))
-
-                cursor = self._conn.execute(
-                    """INSERT INTO ocr_results
-                       (evidence_id, case_id, page_number, document_mode, page_classification,
-                        detected_language, language_confidence, detected_script, script_confidence,
-                        ocr_confidence, ocr_quality, extracted_text, raw_text,
-                        normalized_text, examiner_edited_text, ocr_engine, model, processing_time,
-                        preprocessing_info, integrity_snapshot, examination_started,
-                        examination_completed, ocr_provenance, processed_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        evidence_id,
-                        case_id,
-                        page_num,
-                        getattr(page, "document_mode", doc_mode),
-                        getattr(page, "page_classification", ""),
-                        detected_lang,
-                        lang_conf,
-                        getattr(script, "script", "") if script else getattr(result, "overall_script", ""),
-                        float(getattr(script, "confidence", 0.0) if script else 0.0),
-                        float(getattr(page, "ocr_confidence", 0.0)),
-                        getattr(lang, "ocr_quality", "") if lang else "",
-                        getattr(page, "text", ""),
-                        getattr(page, "raw_text", ""),
-                        getattr(page, "normalized_text", ""),
-                        edited_text,
-                        getattr(page, "ocr_engine_used", "") or getattr(result, "ocr_engine_used", ""),
-                        getattr(page, "ocr_model_used", ""),
-                        float(getattr(result, "processing_time_seconds", 0.0)),
-                        json.dumps([{"name": s.name, "applied": s.applied} for s in getattr(page, "processing_steps", [])]),
-                        getattr(result, "integrity_snapshot", ""),
-                        getattr(result, "examination_started", ""),
-                        getattr(result, "examination_completed", ""),
-                        json.dumps(getattr(page, "ocr_provenance", {})),
-                        now,
-                    )
                 )
-                result_id = cursor.lastrowid
 
-                for region in getattr(page, "word_regions", []):
-                    box = getattr(region, "box", (0, 0, 0, 0))
-                    cands = getattr(region, "candidate_languages", [])
-                    cands_json = json.dumps(cands) if isinstance(cands, (list, tuple)) else str(cands or "")
-                    warns = getattr(region, "warnings", [])
-                    warns_json = json.dumps(warns) if isinstance(warns, (list, tuple)) else str(warns or "")
-                    self._conn.execute(
-                        """INSERT INTO ocr_regions
-                           (ocr_result_id, page_number, region_id, box_x, box_y, box_w, box_h, text, confidence, engine,
-                            region_type, reading_order, script, language, candidate_languages, language_status, language_confidence, model_version, warnings)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (result_id, getattr(region, "page_number", page.page_number),
-                         getattr(region, "region_id", ""),
-                         box[0], box[1], box[2], box[3],
-                         getattr(region, "text", ""), float(getattr(region, "confidence", 0.0)),
-                         getattr(region, "engine", ""),
-                         getattr(region, "region_type", "text"),
-                         int(getattr(region, "order", 0)),
-                         getattr(region, "script", ""),
-                         getattr(region, "language", ""),
-                         cands_json,
-                         getattr(region, "language_status", "IDENTIFIED"),
-                         float(getattr(region, "language_confidence", 0.0)),
-                         getattr(region, "model_version", ""),
-                         warns_json)
+                for page in getattr(result, "page_results", []):
+                    lang = getattr(page, "language_result", None)
+                    script = getattr(page, "script_result", None)
+                    page_num = getattr(page, "page_number", 1)
+                    edited_text = getattr(page, "examiner_edited_text", "") or existing_edits.get(page_num, "")
+
+                    detected_lang = getattr(lang, "language", "") if lang else getattr(result, "overall_language", "")
+                    lang_conf = float(getattr(lang, "confidence", 0.0) if lang else getattr(result, "overall_confidence", 0.0))
+                    steps_json = json.dumps([{"name": s.name, "applied": s.applied} for s in getattr(page, "processing_steps", [])])
+
+                    cursor = conn.execute(
+                        """INSERT INTO ocr_results
+                           (evidence_id, case_id, page_number, document_mode, page_classification,
+                            detected_language, language_confidence, detected_script, script_confidence,
+                            ocr_confidence, ocr_quality, extracted_text, raw_text,
+                            normalized_text, examiner_edited_text, ocr_engine, model, processing_time,
+                            preprocessing_info, integrity_snapshot, examination_started,
+                            examination_completed, ocr_provenance, processed_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            evidence_id,
+                            case_id,
+                            page_num,
+                            getattr(page, "document_mode", doc_mode),
+                            getattr(page, "page_classification", ""),
+                            detected_lang,
+                            lang_conf,
+                            getattr(script, "script", "") if script else getattr(result, "overall_script", ""),
+                            float(getattr(script, "confidence", 0.0) if script else 0.0),
+                            float(getattr(page, "ocr_confidence", 0.0)),
+                            getattr(lang, "ocr_quality", "") if lang else "",
+                            getattr(page, "text", ""),
+                            getattr(page, "raw_text", ""),
+                            getattr(page, "normalized_text", ""),
+                            edited_text,
+                            getattr(page, "ocr_engine_used", "") or getattr(result, "ocr_engine_used", ""),
+                            getattr(page, "ocr_model_used", ""),
+                            float(getattr(result, "processing_time_seconds", 0.0)),
+                            steps_json,
+                            getattr(result, "integrity_snapshot", ""),
+                            started_at,
+                            completed_at,
+                            json.dumps(getattr(page, "ocr_provenance", {})),
+                            now,
+                        )
                     )
+                    result_id = cursor.lastrowid
 
-                for run in getattr(page, "ocr_runs", []):
-                    self._conn.execute(
-                        """INSERT INTO ocr_runs
-                           (ocr_result_id, evidence_id, case_id, engine, language_model,
-                            preprocessing_variant, confidence, text, processing_time, status)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (result_id, evidence_id, case_id, run.engine, run.language_model,
-                         run.preprocessing_variant, float(run.confidence), run.text,
-                         float(run.processing_time), run.status)
-                    )
+                    for region in getattr(page, "word_regions", []):
+                        box = getattr(region, "box", (0, 0, 0, 0))
+                        cands = getattr(region, "candidate_languages", [])
+                        cands_json = json.dumps(cands) if isinstance(cands, (list, tuple)) else str(cands or "")
+                        warns = getattr(region, "warnings", [])
+                        warns_json = json.dumps(warns) if isinstance(warns, (list, tuple)) else str(warns or "")
+                        conn.execute(
+                            """INSERT INTO ocr_regions
+                               (ocr_result_id, page_number, region_id, box_x, box_y, box_w, box_h, text, confidence, engine,
+                                region_type, reading_order, script, language, candidate_languages, language_status, language_confidence, model_version, warnings)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (result_id, getattr(region, "page_number", page.page_number),
+                             getattr(region, "region_id", ""),
+                             box[0], box[1], box[2], box[3],
+                             getattr(region, "text", ""), float(getattr(region, "confidence", 0.0)),
+                             getattr(region, "engine", ""),
+                             getattr(region, "region_type", "text"),
+                             int(getattr(region, "order", 0)),
+                             getattr(region, "script", ""),
+                             getattr(region, "language", ""),
+                             cands_json,
+                             getattr(region, "language_status", "IDENTIFIED"),
+                             float(getattr(region, "language_confidence", 0.0)),
+                             getattr(region, "model_version", ""),
+                             warns_json)
+                        )
 
-            self._conn.commit()
+                    for run in getattr(page, "ocr_runs", []):
+                        conn.execute(
+                            """INSERT INTO ocr_runs
+                               (ocr_result_id, evidence_id, case_id, engine, language_model,
+                                preprocessing_variant, preprocessing_config, confidence, text, processing_time,
+                                status, started_at, completed_at, integrity_sha256)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (result_id, evidence_id, case_id, run.engine, run.language_model,
+                             run.preprocessing_variant, steps_json, float(run.confidence), run.text,
+                             float(run.processing_time), run.status,
+                             getattr(run, "started_at", "") or started_at,
+                             getattr(run, "completed_at", "") or completed_at,
+                             integrity_sha)
+                        )
+
             return True
         except Exception as e:
-            logger.error(f"Error saving OCR result: {e}")
+            logger.error(f"Error saving OCR result (rolled back): {e}")
             return False
 
     def get_ocr_results_for_evidence(self, case_id: str, evidence_id: str) -> Optional[Any]:
@@ -921,47 +1094,49 @@ class DatabaseService:
     def save_examiner_edited_text(self, case_id: str, evidence_id: str, page_number: int, edited_text: str) -> bool:
         """Save manual text edits made by the examiner, separated from raw OCR."""
         try:
-            self._conn.execute(
-                """UPDATE ocr_results
-                   SET examiner_edited_text = ?
-                   WHERE case_id = ? AND evidence_id = ? AND page_number = ?""",
-                (edited_text, case_id, evidence_id, page_number)
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    """UPDATE ocr_results
+                       SET examiner_edited_text = ?
+                       WHERE case_id = ? AND evidence_id = ? AND page_number = ?""",
+                    (edited_text, case_id, evidence_id, page_number)
+                )
             return True
         except Exception as e:
             logger.error(f"Error saving examiner edited text: {e}")
             return False
 
-    def get_ocr_runs_for_evidence(self, evidence_id: str) -> List[Dict[str, Any]]:
-        """Retrieve all OCR runs associated with an evidence item."""
+    def get_ocr_runs_for_evidence(self, evidence_id: str, case_id: str = "") -> List[Dict[str, Any]]:
+        """Retrieve all OCR runs associated with an evidence item (optionally scoped by case_id)."""
         try:
-            rows = self._conn.execute(
-                "SELECT * FROM ocr_runs WHERE evidence_id = ? ORDER BY id ASC",
-                (evidence_id,)
-            ).fetchall()
+            conn = self.get_connection()
+            if case_id:
+                rows = conn.execute(
+                    "SELECT * FROM ocr_runs WHERE evidence_id = ? AND case_id = ? ORDER BY id ASC",
+                    (evidence_id, case_id)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM ocr_runs WHERE evidence_id = ? ORDER BY id ASC",
+                    (evidence_id,)
+                ).fetchall()
             return [dict(row) for row in rows]
         except Exception as e:
             logger.error(f"Error fetching OCR runs for evidence {evidence_id}: {e}")
             return []
-            
+
     def get_ocr_regions_for_run(self, ocr_run_id: int) -> List[Dict[str, Any]]:
-        """Retrieve all regions for a specific OCR run."""
+        """Retrieve all regions for a specific OCR run ID via ocr_runs -> ocr_result_id."""
         try:
-            rows = self._conn.execute(
-                "SELECT * FROM ocr_regions WHERE ocr_run_id = ? ORDER BY id ASC",
-                (ocr_run_id,)
+            conn = self.get_connection()
+            run_row = conn.execute(
+                "SELECT ocr_result_id FROM ocr_runs WHERE id = ?", (ocr_run_id,)
+            ).fetchone()
+            target_result_id = run_row["ocr_result_id"] if (run_row and run_row["ocr_result_id"]) else ocr_run_id
+            rows = conn.execute(
+                "SELECT * FROM ocr_regions WHERE ocr_result_id = ? ORDER BY id ASC",
+                (target_result_id,)
             ).fetchall()
-            if not rows:
-                # Fallback to checking via ocr_result_id if ocr_run_id was linked to result
-                run_row = self._conn.execute(
-                    "SELECT ocr_result_id FROM ocr_runs WHERE id = ?", (ocr_run_id,)
-                ).fetchone()
-                if run_row and run_row["ocr_result_id"]:
-                    rows = self._conn.execute(
-                        "SELECT * FROM ocr_regions WHERE ocr_result_id = ? ORDER BY id ASC",
-                        (run_row["ocr_result_id"],)
-                    ).fetchall()
             return [dict(row) for row in rows]
         except Exception as e:
             logger.error(f"Error fetching regions for OCR run {ocr_run_id}: {e}")
@@ -974,16 +1149,16 @@ class DatabaseService:
         operation: str,
         parameters: Any = None,
     ) -> bool:
-        """Append an evidence processing history entry."""
+        """Append an evidence processing history entry atomically."""
         try:
             params = json.dumps(parameters or {}, ensure_ascii=False)
-            self._conn.execute(
-                """INSERT INTO processing_history
-                   (evidence_id, case_id, operation, parameters, timestamp)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (evidence_id, case_id, operation, params, datetime.now().isoformat())
-            )
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO processing_history
+                       (evidence_id, case_id, operation, parameters, timestamp)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (evidence_id, case_id, operation, params, datetime.now().isoformat())
+                )
             return True
         except Exception as e:
             logger.error(f"Error adding processing history: {e}")
@@ -992,8 +1167,8 @@ class DatabaseService:
     def clear_recent_files(self) -> bool:
         """Clear all recent file entries."""
         try:
-            self._conn.execute("DELETE FROM recent_files")
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute("DELETE FROM recent_files")
             return True
         except Exception:
             return False
@@ -1001,16 +1176,16 @@ class DatabaseService:
     # ── Workspace State ──────────────────────────────────────
 
     def save_workspace_state(self, key: str, value: Any) -> bool:
-        """Save a workspace state key-value pair. Value is JSON-serialized."""
+        """Save a workspace state key-value pair. Always JSON-serialized."""
         try:
-            json_val = json.dumps(value) if not isinstance(value, str) else value
-            self._conn.execute(
-                """INSERT INTO workspace_state (key, value)
-                   VALUES (?, ?)
-                   ON CONFLICT(key) DO UPDATE SET value = ?""",
-                (key, json_val, json_val)
-            )
-            self._conn.commit()
+            json_val = json.dumps(value)
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO workspace_state (key, value)
+                       VALUES (?, ?)
+                       ON CONFLICT(key) DO UPDATE SET value = ?""",
+                    (key, json_val, json_val)
+                )
             return True
         except Exception as e:
             logger.error(f"Error saving workspace state '{key}': {e}")
@@ -1019,7 +1194,7 @@ class DatabaseService:
     def load_workspace_state(self, key: str, default: Any = None) -> Any:
         """Load a workspace state value by key. Returns parsed JSON or default."""
         try:
-            row = self._conn.execute(
+            row = self.get_connection().execute(
                 "SELECT value FROM workspace_state WHERE key = ?", (key,)
             ).fetchone()
             if row:
@@ -1035,116 +1210,437 @@ class DatabaseService:
     def clear_workspace_state(self) -> bool:
         """Clear all workspace state."""
         try:
-            self._conn.execute("DELETE FROM workspace_state")
-            self._conn.commit()
+            with self._transaction() as conn:
+                conn.execute("DELETE FROM workspace_state")
             return True
         except Exception:
             return False
 
     # ── Metadata Examination Operations ──────────────────────
 
+    @staticmethod
+    def _decode_metadata_row(row: sqlite3.Row) -> Dict[str, Any]:
+        res = dict(row)
+        for col, target, default in (
+            ("flags_json", "flags", []),
+            ("summary_json", "summary", {}),
+            ("full_data_json", "full_data", {}),
+            ("gps_json", "gps", {}),
+            ("findings_json", "findings", []),
+            ("engine_info_json", "engine_info", {}),
+        ):
+            try:
+                res[target] = json.loads(res.get(col) or json.dumps(default))
+            except Exception:
+                res[target] = default
+        return res
+
     def save_metadata_examination(self, exam_data: Dict[str, Any]) -> bool:
-        """Save forensic metadata examination linked to case_id and evidence_id."""
+        """
+        Save or update forensic metadata examination linked to case_id, evidence_id, and sha256.
+        Prevents duplicate bloat rows during repeated runs while preserving history via case/processing logs.
+        """
         try:
             now = datetime.now().isoformat()
-            self._conn.execute(
-                """INSERT INTO metadata_examinations
-                   (case_id, evidence_id, file_path, sha256, detected_format,
-                    status, flags_json, summary_json, full_data_json, examined_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    exam_data.get("case_id", ""),
-                    exam_data.get("evidence_id", ""),
-                    exam_data.get("file_path", ""),
-                    exam_data.get("sha256", ""),
-                    exam_data.get("detected_format", ""),
-                    exam_data.get("status", "EXAMINED"),
-                    json.dumps(exam_data.get("flags", [])),
-                    json.dumps(exam_data.get("summary", {})),
-                    json.dumps(exam_data.get("full_data", {})),
-                    now
-                )
+            case_id = str(exam_data.get("case_id", "") or "")
+            evidence_id = str(exam_data.get("evidence_id", "") or "")
+            file_path = str(exam_data.get("file_path", "") or "")
+            sha256 = str(exam_data.get("sha256", "") or "")
+            full_data = exam_data.get("full_data", {}) or {}
+            try:
+                from services.forensic_metadata_service import _sanitize_for_json
+                clean_full = _sanitize_for_json(full_data) if isinstance(full_data, dict) else full_data
+            except Exception:
+                clean_full = full_data
+
+            schema_ver = int(
+                exam_data.get("schema_version")
+                or (clean_full.get("schema_version", 2) if isinstance(clean_full, dict) else 2)
             )
-            self._conn.commit()
+            gps_payload = (
+                exam_data.get("gps")
+                or (clean_full.get("gps", {}) if isinstance(clean_full, dict) else {})
+            )
+            findings_payload = (
+                exam_data.get("findings")
+                or (clean_full.get("findings", []) if isinstance(clean_full, dict) else [])
+            )
+            engine_payload = (
+                exam_data.get("engine_info")
+                or (clean_full.get("engine_info", {}) if isinstance(clean_full, dict) else {})
+            )
+
+            flags_json = json.dumps(exam_data.get("flags", []), default=str)
+            summary_json = json.dumps(exam_data.get("summary", {}), default=str)
+            full_json = json.dumps(clean_full, default=str)
+            gps_json = json.dumps(gps_payload, default=str)
+            findings_json = json.dumps(findings_payload, default=str)
+            engine_json = json.dumps(engine_payload, default=str)
+
+            with self._transaction() as conn:
+                existing = None
+                if evidence_id and sha256:
+                    if case_id:
+                        existing = conn.execute(
+                            """SELECT id FROM metadata_examinations
+                               WHERE evidence_id = ? AND sha256 = ? AND case_id = ?
+                               ORDER BY id DESC LIMIT 1""",
+                            (evidence_id, sha256, case_id),
+                        ).fetchone()
+                    else:
+                        existing = conn.execute(
+                            """SELECT id FROM metadata_examinations
+                               WHERE evidence_id = ? AND sha256 = ?
+                               ORDER BY id DESC LIMIT 1""",
+                            (evidence_id, sha256),
+                        ).fetchone()
+                if existing:
+                    conn.execute(
+                        """UPDATE metadata_examinations
+                           SET case_id = ?, file_path = ?, detected_format = ?, status = ?,
+                               flags_json = ?, summary_json = ?, full_data_json = ?,
+                               schema_version = ?, engine_info_json = ?, gps_json = ?,
+                               findings_json = ?, examined_at = ?
+                           WHERE id = ?""",
+                        (
+                            case_id, file_path,
+                            exam_data.get("detected_format", ""),
+                            exam_data.get("status", "EXAMINED"),
+                            flags_json, summary_json, full_json,
+                            schema_ver, engine_json, gps_json, findings_json,
+                            now, existing["id"],
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """INSERT INTO metadata_examinations
+                           (case_id, evidence_id, file_path, sha256, detected_format,
+                            status, flags_json, summary_json, full_data_json,
+                            schema_version, engine_info_json, gps_json, findings_json, examined_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            case_id, evidence_id, file_path, sha256,
+                            exam_data.get("detected_format", ""),
+                            exam_data.get("status", "EXAMINED"),
+                            flags_json, summary_json, full_json,
+                            schema_ver, engine_json, gps_json, findings_json, now,
+                        ),
+                    )
             return True
         except Exception as e:
             logger.error(f"Error saving metadata examination: {e}")
             return False
 
-    def get_metadata_examination(self, evidence_id: str) -> Optional[Dict[str, Any]]:
+    def get_cached_metadata_examination(
+        self, evidence_id: str, sha256: str, min_schema_version: int = 2, case_id: str = ""
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Retrieve cached metadata strictly matching BOTH evidence_id AND original SHA-256
+        (plus case_id when provided). Never matches by filename alone.
+        """
+        if not evidence_id or not sha256:
+            return None
+        try:
+            conn = self.get_connection()
+            if case_id:
+                row = conn.execute(
+                    """SELECT * FROM metadata_examinations
+                       WHERE evidence_id = ? AND sha256 = ? AND case_id = ? AND COALESCE(schema_version, 1) >= ?
+                       ORDER BY id DESC LIMIT 1""",
+                    (evidence_id, sha256, case_id, min_schema_version),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """SELECT * FROM metadata_examinations
+                       WHERE evidence_id = ? AND sha256 = ? AND COALESCE(schema_version, 1) >= ?
+                       ORDER BY id DESC LIMIT 1""",
+                    (evidence_id, sha256, min_schema_version),
+                ).fetchone()
+            return self._decode_metadata_row(row) if row else None
+        except Exception as e:
+            logger.error(f"Error fetching cached metadata for {evidence_id}: {e}")
+            return None
+
+    def get_metadata_examination(self, evidence_id: str, case_id: str = "") -> Optional[Dict[str, Any]]:
         """Retrieve most recent metadata examination for an evidence item."""
         try:
-            row = self._conn.execute(
-                "SELECT * FROM metadata_examinations WHERE evidence_id = ? ORDER BY id DESC LIMIT 1",
-                (evidence_id,)
-            ).fetchone()
-            if not row:
-                return None
-            res = dict(row)
-            try:
-                res["flags"] = json.loads(res.get("flags_json") or "[]")
-            except Exception:
-                res["flags"] = []
-            try:
-                res["summary"] = json.loads(res.get("summary_json") or "{}")
-            except Exception:
-                res["summary"] = {}
-            try:
-                res["full_data"] = json.loads(res.get("full_data_json") or "{}")
-            except Exception:
-                res["full_data"] = {}
-            return res
+            conn = self.get_connection()
+            if case_id:
+                row = conn.execute(
+                    "SELECT * FROM metadata_examinations WHERE evidence_id = ? AND case_id = ? ORDER BY id DESC LIMIT 1",
+                    (evidence_id, case_id)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM metadata_examinations WHERE evidence_id = ? ORDER BY id DESC LIMIT 1",
+                    (evidence_id,)
+                ).fetchone()
+            return self._decode_metadata_row(row) if row else None
         except Exception as e:
             logger.error(f"Error fetching metadata examination for {evidence_id}: {e}")
             return None
 
     def get_all_metadata_examinations_for_case(self, case_id: str) -> List[Dict[str, Any]]:
-        """Retrieve all metadata examinations for a given case."""
+        """Retrieve latest metadata examinations per evidence item for a given case."""
         try:
             rows = self._conn.execute(
-                "SELECT * FROM metadata_examinations WHERE case_id = ? ORDER BY examined_at DESC",
+                "SELECT * FROM metadata_examinations WHERE case_id = ? ORDER BY id DESC",
                 (case_id,)
             ).fetchall()
             results = []
+            seen_ev = set()
             for row in rows:
-                item = dict(row)
-                try:
-                    item["flags"] = json.loads(item.get("flags_json") or "[]")
-                except Exception:
-                    item["flags"] = []
-                try:
-                    item["summary"] = json.loads(item.get("summary_json") or "{}")
-                except Exception:
-                    item["summary"] = {}
-                try:
-                    item["full_data"] = json.loads(item.get("full_data_json") or "{}")
-                except Exception:
-                    item["full_data"] = {}
-                results.append(item)
+                ev_id = str(row["evidence_id"] or "")
+                if ev_id and ev_id in seen_ev:
+                    continue
+                if ev_id:
+                    seen_ev.add(ev_id)
+                results.append(self._decode_metadata_row(row))
             return results
         except Exception as e:
             logger.error(f"Error fetching case metadata examinations: {e}")
             return []
 
+    # ── Histogram Analyses (Synchronized Multi-Key Persistence) ─
+
+    def save_histogram_analysis(self, hist_data: Any) -> bool:
+        """Persist computed HistogramData keyed by evidence, hash, representation, page, dpi, and ROI."""
+        try:
+            from services.histogram_service import serialize_histogram_data
+            hist_json, stats_json = serialize_histogram_data(hist_data)
+            now = datetime.now().isoformat()
+            page_idx = max(0, int(getattr(hist_data, "page_num", 1)) - 1)
+            run_id = getattr(hist_data, "analysis_run_id", "") or f"HIST-{now}"
+            with self._transaction() as conn:
+                conn.execute(
+                    """INSERT INTO histogram_analyses
+                       (analysis_run_id, case_id, evidence_id, file_path, sha256,
+                        representation, source_label, page_number, dpi, roi_key,
+                        bins, bit_depth, width, height, color_mode, total_pixels,
+                        is_grayscale, histograms_json, stats_json, computed_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(analysis_run_id) DO UPDATE SET
+                        histograms_json = excluded.histograms_json,
+                        stats_json = excluded.stats_json,
+                        computed_at = excluded.computed_at""",
+                    (
+                        run_id,
+                        getattr(hist_data, "case_id", "") or "",
+                        getattr(hist_data, "evidence_id", "") or "",
+                        getattr(hist_data, "file_path", "") or "",
+                        getattr(hist_data, "sha256", "") or "",
+                        getattr(hist_data, "representation", "original") or "original",
+                        getattr(hist_data, "source_label", "Original Evidence") or "Original Evidence",
+                        page_idx,
+                        int(getattr(hist_data, "render_dpi", 150)),
+                        getattr(hist_data, "roi_key", "") or "",
+                        int(getattr(hist_data, "bins", 256)),
+                        int(getattr(hist_data, "bit_depth", 8)),
+                        int(getattr(hist_data, "width", 0)),
+                        int(getattr(hist_data, "height", 0)),
+                        getattr(hist_data, "color_space", "RGB") or "RGB",
+                        int(getattr(hist_data, "total_pixels", 0)),
+                        1 if getattr(hist_data, "is_grayscale", False) else 0,
+                        hist_json,
+                        stats_json,
+                        now,
+                    ),
+                )
+            return True
+        except Exception as e:
+            logger.error(f"Error saving histogram analysis: {e}")
+            return False
+
+    def get_histogram_analysis(
+        self,
+        evidence_id: str = "",
+        sha256: str = "",
+        representation: str = "original",
+        page_number: int = 0,
+        dpi: int = 150,
+        roi_key: str = "",
+        case_id: str = "",
+        file_path: str = "",
+    ) -> Optional[Any]:
+        """Retrieve the exact saved histogram matching evidence/hash/representation/page/dpi/roi."""
+        try:
+            from services.histogram_service import deserialize_histogram_data
+
+            clauses = ["representation = ?", "page_number = ?", "dpi = ?", "roi_key = ?"]
+            params: List[Any] = [
+                representation or "original",
+                int(page_number),
+                int(dpi),
+                roi_key or "",
+            ]
+            if evidence_id:
+                clauses.append("evidence_id = ?")
+                params.append(evidence_id)
+            if sha256:
+                clauses.append("sha256 = ?")
+                params.append(sha256)
+            if case_id:
+                clauses.append("case_id = ?")
+                params.append(case_id)
+            if not evidence_id and file_path:
+                clauses.append("file_path = ?")
+                params.append(file_path)
+
+            if not evidence_id and not sha256 and not file_path:
+                return None
+
+            sql = f"SELECT * FROM histogram_analyses WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT 1"
+            row = self._conn.execute(sql, tuple(params)).fetchone()
+            if not row:
+                return None
+            return deserialize_histogram_data(dict(row))
+        except Exception as e:
+            logger.error(f"Error fetching histogram analysis: {e}")
+            return None
+
+    def get_histogram_history_for_evidence(self, evidence_id: str, case_id: str = "") -> List[Dict[str, Any]]:
+        """List saved histogram analysis summaries for an evidence item."""
+        try:
+            if case_id:
+                rows = self._conn.execute(
+                    """SELECT analysis_run_id, case_id, evidence_id, file_path, sha256,
+                              representation, source_label, page_number, dpi, roi_key,
+                              bins, bit_depth, width, height, color_mode, total_pixels,
+                              is_grayscale, stats_json, computed_at
+                       FROM histogram_analyses
+                       WHERE evidence_id = ? AND case_id = ?
+                       ORDER BY id DESC LIMIT 30""",
+                    (evidence_id, case_id),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """SELECT analysis_run_id, case_id, evidence_id, file_path, sha256,
+                              representation, source_label, page_number, dpi, roi_key,
+                              bins, bit_depth, width, height, color_mode, total_pixels,
+                              is_grayscale, stats_json, computed_at
+                       FROM histogram_analyses
+                       WHERE evidence_id = ?
+                       ORDER BY id DESC LIMIT 30""",
+                    (evidence_id,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                item = dict(r)
+                try:
+                    item["stats_payload"] = json.loads(item.get("stats_json") or "{}")
+                except Exception:
+                    item["stats_payload"] = {}
+                out.append(item)
+            return out
+        except Exception as e:
+            logger.error(f"Error fetching histogram history for {evidence_id}: {e}")
+            return []
+
+    # ── Dashboard Helpers & Integrity / Backup ───────────────
+
+    def get_dashboard_evidence_rows(self) -> List[Dict[str, Any]]:
+        """Retrieve evidence summary rows for the Dashboard recent evidence table."""
+        try:
+            rows = self.get_connection().execute(
+                "SELECT file_path, status, file_size, page_count, sha256 FROM evidence_items ORDER BY created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Error fetching dashboard evidence rows: {e}")
+            return []
+
+    def get_dashboard_metadata_flags(self) -> List[Dict[str, Any]]:
+        """Retrieve metadata flags summary rows for the Dashboard recent evidence table."""
+        try:
+            rows = self.get_connection().execute(
+                "SELECT file_path, flags_json FROM metadata_examinations ORDER BY examined_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except Exception as e:
+            logger.error(f"Error fetching dashboard metadata flags: {e}")
+            return []
+
+    def check_integrity(self) -> Tuple[bool, str]:
+        """Run SQLite PRAGMA integrity_check on the current database."""
+        try:
+            row = self.get_connection().execute("PRAGMA integrity_check").fetchone()
+            msg = str(row[0]) if row else "unknown"
+            return (msg.lower() == "ok"), msg
+        except Exception as e:
+            return False, str(e)
+
+    def backup_to(self, dest_path: str) -> bool:
+        """Create a consistent online backup of the database using SQLite backup API."""
+        try:
+            dest_abs = os.path.abspath(dest_path)
+            os.makedirs(os.path.dirname(dest_abs), exist_ok=True)
+            with self._write_lock:
+                src = self.get_connection()
+                dst = sqlite3.connect(dest_abs, check_same_thread=True, timeout=15.0)
+                try:
+                    src.backup(dst)
+                    dst.commit()
+                finally:
+                    dst.close()
+            return True
+        except Exception as e:
+            logger.error(f"Database backup failed: {e}")
+            return False
+
+    def restore_from(self, src_path: str) -> bool:
+        """Restore database contents safely from a backup file inside write lock."""
+        try:
+            src_abs = os.path.abspath(src_path)
+            if not os.path.isfile(src_abs):
+                return False
+            with self._write_lock:
+                dst = self.get_connection()
+                src = sqlite3.connect(src_abs, check_same_thread=True, timeout=15.0)
+                try:
+                    src.backup(dst)
+                    dst.commit()
+                finally:
+                    src.close()
+            return True
+        except Exception as e:
+            logger.error(f"Database restore failed: {e}")
+            return False
+
     # ── Cleanup ───────────────────────────────────────────────
 
     def close(self):
-        """Close the database connection."""
-        try:
-            self._conn.close()
-            logger.info("Database connection closed.")
-        except Exception:
-            pass
+        """Close all tracked thread-local database connections cleanly and reset singleton."""
+        global _instance
+        self.begin_shutdown()
+        with self._conn_lock:
+            self._closed = True
+            conns = list(self._connections.values())
+            self._connections.clear()
+            if getattr(self._local, "conn", None) is not None:
+                self._local.conn = None
+        for conn in conns:
+            try:
+                if conn.in_transaction:
+                    conn.rollback()
+                conn.close()
+            except Exception as exc:
+                logger.debug(f"DB connection close notice: {exc}")
+        with _db_singleton_lock:
+            if _instance is self:
+                _instance = None
+        logger.info("Database connection(s) closed.")
 
 
 # ── Module-level singleton ───────────────────────────────────
 
+_db_singleton_lock = threading.RLock()
 _instance: Optional[DatabaseService] = None
 
 
 def get_db() -> DatabaseService:
-    """Get the global DatabaseService singleton."""
+    """Get the global thread-safe DatabaseService singleton."""
     global _instance
-    if _instance is None:
-        _instance = DatabaseService()
-    return _instance
+    with _db_singleton_lock:
+        if _instance is None or _instance._closed:
+            _instance = DatabaseService(_resolve_db_path())
+        return _instance

@@ -5,8 +5,30 @@ Icon loading via qtawesome, resource path resolution.
 
 import os
 import qtawesome as qta
-from PyQt5.QtGui import QIcon, QColor
+from PyQt5.QtCore import Qt, QRect, QPoint
+from PyQt5.QtGui import QIcon, QColor, QPainter, QPixmap
 from app.theme import Colors, Sizes
+
+# Guard against Qt requesting 0-size pixmaps which causes QPainter::begin: Paint device returned engine == 0
+try:
+    from qtawesome.iconic_font import CharIconEngine
+
+    def _safe_char_icon_pixmap(self, size, mode, state):
+        if size.width() <= 0 or size.height() <= 0:
+            return QPixmap()
+        pm = QPixmap(size)
+        if pm.isNull():
+            return pm
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        if painter.isActive():
+            self.paint(painter, QRect(QPoint(0, 0), size), mode, state)
+            painter.end()
+        return pm
+
+    CharIconEngine.pixmap = _safe_char_icon_pixmap
+except Exception:
+    pass
 
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

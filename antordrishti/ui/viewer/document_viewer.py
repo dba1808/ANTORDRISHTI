@@ -43,11 +43,11 @@ class ThumbnailButton(QPushButton):
         self.setStyleSheet("""
             ThumbnailButton {
                 background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 6px;
+                border: 1px solid #DFE6EB;
+                border-radius: 4px;
                 font-size: 11px;
-                font-weight: 600;
-                color: #475569;
+                font-weight: 500;
+                color: #71808E;
                 text-align: center;
                 padding-top: 5px;
                 padding-bottom: 5px;
@@ -55,12 +55,12 @@ class ThumbnailButton(QPushButton):
             ThumbnailButton:hover {
                 border-color: #CBD5E1;
                 background-color: #F8FAFC;
-                color: #0F172A;
+                color: #17212D;
             }
             ThumbnailButton:checked {
-                border: 2px solid #B08D3A;
-                background-color: #FAF4E6;
-                color: #785F23;
+                border: 1.5px solid #229D91;
+                background-color: #E8F5F4;
+                color: #17212D;
                 font-weight: 700;
             }
         """)
@@ -92,9 +92,9 @@ class SingleGraphicsView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         from PyQt5.QtGui import QBrush, QColor
-        self._scene.setBackgroundBrush(QBrush(QColor("#F8FAFC")))
+        self._scene.setBackgroundBrush(QBrush(QColor("#F3F6F8")))
 
-        self.setStyleSheet("QGraphicsView { background-color: #F8FAFC; border: 1.5px solid #0F172A; border-radius: 4px; }")
+        self.setStyleSheet("QGraphicsView { background-color: #F3F6F8; border: 1px solid #DFE6EB; border-radius: 4px; }")
 
     def set_image(self, image: QImage, preserve_zoom: bool = False):
         self._scene.clear()
@@ -435,15 +435,15 @@ class DocumentViewer(QWidget):
 
         # Document Title
         self._doc_name_label = QLabel("No Document")
-        self._doc_name_label.setStyleSheet("font-size: 13px; font-weight: 700; color: #0F172A;")
-        self._doc_name_label.setMaximumWidth(320)
-        layout.addWidget(self._doc_name_label)
-
-        layout.addStretch()
+        self._doc_name_label.setStyleSheet("font-size: 12px; font-weight: 700; color: #17212D;")
+        self._doc_name_label.setMinimumWidth(40)
+        self._doc_name_label.setMaximumWidth(180)
+        self._doc_name_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(self._doc_name_label, 1)
 
         # Comparison Mode Selector
         comp_label = QLabel("VIEW:")
-        comp_label.setStyleSheet("font-size: 11px; font-weight: 700; color: #64748B; letter-spacing: 0.5px;")
+        comp_label.setStyleSheet("font-size: 10.5px; font-weight: 700; color: #71808E; letter-spacing: 0.5px;")
         layout.addWidget(comp_label)
 
         self.btn_view_proc = QPushButton("Processed")
@@ -451,7 +451,7 @@ class DocumentViewer(QWidget):
         self.btn_view_proc.setChecked(True)
         self.btn_view_orig = QPushButton("Original")
         self.btn_view_orig.setCheckable(True)
-        self.btn_view_split = QPushButton("Split View")
+        self.btn_view_split = QPushButton("Split")
         self.btn_view_split.setCheckable(True)
         self.btn_view_overlay = QPushButton("Overlay")
         self.btn_view_overlay.setCheckable(True)
@@ -462,28 +462,29 @@ class DocumentViewer(QWidget):
             (self.btn_view_split, "split"),
             (self.btn_view_overlay, "overlay")
         ]:
-            btn.setFixedHeight(28)
+            btn.setFixedHeight(26)
+            btn.setMinimumWidth(50)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #FFFFFF;
-                    border: 1px solid #CBD5E1;
-                    border-radius: 5px;
-                    padding: 3px 12px;
-                    font-size: 12px;
+                    border: 1px solid #DCE3E8;
+                    border-radius: 4px;
+                    padding: 2px 7px;
+                    font-size: 11px;
                     font-weight: 500;
-                    color: #334155;
-                    min-width: 60px;
+                    color: #17212D;
                 }
                 QPushButton:hover {
-                    background-color: #FFF8E9;
-                    border-color: #C18A32;
-                    color: #0F172A;
+                    background-color: #F8FAFC;
+                    border-color: #229D91;
+                    color: #17212D;
                 }
                 QPushButton:checked {
-                    background-color: #FFF8E9;
-                    border: 1.5px solid #C18A32;
-                    color: #78350F;
+                    background-color: #E8F5F4;
+                    border: 1.5px solid #229D91;
+                    color: #1B7E74;
                     font-weight: 600;
                 }
             """)
@@ -573,7 +574,7 @@ class DocumentViewer(QWidget):
         layout.addWidget(btn_prev)
 
         self._page_label = QLabel("Page 1 / 1")
-        self._page_label.setStyleSheet("font-size: 12px; font-weight: 600; color: #0F172A; min-width: 80px;")
+        self._page_label.setStyleSheet("font-size: 11.5px; font-weight: 600; color: #17212D; min-width: 60px;")
         self._page_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._page_label)
 
@@ -594,7 +595,7 @@ class DocumentViewer(QWidget):
         layout.addWidget(zm_out)
 
         self._zoom_label = QLabel("100%")
-        self._zoom_label.setStyleSheet("font-size: 12px; font-weight: 600; color: #475569; min-width: 50px;")
+        self._zoom_label.setStyleSheet("font-size: 11.5px; font-weight: 600; color: #4A5568; min-width: 38px;")
         self._zoom_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._zoom_label)
 
@@ -603,25 +604,26 @@ class DocumentViewer(QWidget):
         layout.addWidget(zm_in)
 
         zm_100 = QPushButton("100%")
-        zm_100.setFixedSize(50, 28)
+        zm_100.setFixedSize(44, 28)
         zm_100.setToolTip("Zoom to Actual Size 100% (Ctrl+1)")
         zm_100.setCursor(QCursor(Qt.PointingHandCursor))
         zm_100.setStyleSheet("""
             QPushButton {
                 background: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 5px;
-                font-size: 12px;
+                border: 1px solid #DCE3E8;
+                border-radius: 4px;
+                font-size: 11px;
                 font-weight: 600;
-                color: #334155;
+                color: #17212D;
+                padding: 0px 4px;
             }
             QPushButton:hover {
-                background-color: #FFF8E9;
-                border-color: #C18A32;
-                color: #0F172A;
+                background-color: #E8F5F4;
+                border-color: #229D91;
+                color: #1B7E74;
             }
             QPushButton:pressed {
-                background-color: #F1F5F9;
+                background-color: #D1EDE8;
             }
         """)
         zm_100.clicked.connect(self.zoom_to_actual)
@@ -632,7 +634,7 @@ class DocumentViewer(QWidget):
         layout.addWidget(fit_btn)
 
         fit_w_btn = QPushButton("Fit W")
-        fit_w_btn.setFixedSize(48, 28)
+        fit_w_btn.setFixedSize(42, 28)
         fit_w_btn.setToolTip("Fit to Width")
         fit_w_btn.setCursor(QCursor(Qt.PointingHandCursor))
         fit_w_btn.setStyleSheet(zm_100.styleSheet())
@@ -683,10 +685,10 @@ class DocumentViewer(QWidget):
 
     # ── Document & Page Loading ───────────────────────────────
 
-    def load_file(self, file_path: str):
+    def load_file(self, file_path: str, document=None, emit_signal: bool = True):
         from services.document_service import load_document, render_page_image, render_thumbnail
 
-        doc = load_document(file_path)
+        doc = document if document is not None else load_document(file_path)
         if not doc:
             return
 
@@ -709,7 +711,8 @@ class DocumentViewer(QWidget):
         # Build Thumbnails if multi-page PDF
         self._load_thumbnails()
         self._update_labels(doc.file_name)
-        self.document_loaded.emit(file_path)
+        if emit_signal:
+            self.document_loaded.emit(file_path)
 
     def _load_thumbnails(self):
         from services.document_service import render_thumbnail
@@ -935,6 +938,5 @@ class DocumentViewer(QWidget):
         for url in event.mimeData().urls():
             path = url.toLocalFile()
             if path:
-                self.load_file(path)
                 self.file_dropped.emit(path)
                 break

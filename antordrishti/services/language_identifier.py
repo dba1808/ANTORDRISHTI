@@ -306,11 +306,12 @@ def identify_language(
     elif script == "Perso-Arabic":
         return _identify_perso_arabic_language(text, script_result)
     else:
-        # Fallback: first language for the script
-        result.language = possible_languages[0]
-        result.confidence = min(80.0, script_result.confidence * 0.8)
-        result.confidence_level = _get_confidence_level(result.confidence)
-        result.method = "Script-based default"
+        # Unknown shared-script ambiguity: do not blindly assert a single language
+        result.language = f"{script} (Ambiguous / Multiple Candidates)"
+        result.confidence = min(45.0, script_result.confidence * 0.5)
+        result.confidence_level = "Inconclusive"
+        result.alternatives = [{"language": l, "confidence": result.confidence} for l in possible_languages]
+        result.method = "Ambiguous shared-script detection"
         return result
 
 
@@ -325,10 +326,11 @@ def _identify_devanagari_language(
     words = _extract_words(text)
 
     if not words:
-        result.language = "Hindi"  # Most common Devanagari language
-        result.confidence = 30.0
-        result.confidence_level = "Low"
-        result.method = "Default (insufficient text)"
+        result.language = "Devanagari (Uncertain / Insufficient Text)"
+        result.confidence = 20.0
+        result.confidence_level = "Inconclusive"
+        result.alternatives = [{"language": l, "confidence": 20.0} for l in ("Hindi", "Marathi", "Sanskrit", "Nepali")]
+        result.method = "Insufficient Devanagari text to distinguish language"
         return result
 
     # Score each language by marker word matches

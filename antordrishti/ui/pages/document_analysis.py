@@ -45,7 +45,7 @@ class ForensicToolsPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
-        self.setMinimumWidth(320)
+        self.setMinimumWidth(310)
         self.setMaximumWidth(700)
         self.setStyleSheet("background-color: #FFFFFF;")
         self._current_hist_pixmap: Optional[QPixmap] = None
@@ -63,24 +63,24 @@ class ForensicToolsPanel(QWidget):
             }
             QTabBar::tab {
                 background-color: #F8FAFC;
-                border: 1px solid #CBD5E1;
+                border: 1px solid #DCE3E8;
                 border-bottom: none;
-                padding: 8px 16px;
-                font-size: 12px;
+                padding: 6px 10px;
+                font-size: 11px;
                 font-weight: 600;
-                color: #475569;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
+                color: #71808E;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
                 margin-right: 2px;
             }
             QTabBar::tab:selected {
                 background-color: #FFFFFF;
-                color: #0F172A;
-                border-bottom: 3px solid #C18A32;
+                color: #17212D;
+                border-bottom: 2.5px solid #229D91;
             }
             QTabBar::tab:hover:!selected {
-                background-color: #FFF8E9;
-                color: #0F172A;
+                background-color: #E8F5F4;
+                color: #17212D;
             }
         """)
 
@@ -103,13 +103,14 @@ class ForensicToolsPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
         container.setStyleSheet("background-color: #FFFFFF;")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 10, 12, 12)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # ── 1. Image Information Soft Container ──
         layout.addWidget(SectionLabel("Image Information"))
@@ -161,7 +162,7 @@ class ForensicToolsPanel(QWidget):
                 font-size: 12px;
             }
         """)
-        self.hist_chart_label.setFixedHeight(230)
+        self.hist_chart_label.setFixedHeight(200)
         layout.addWidget(self.hist_chart_label)
 
         # ── 3. Histogram Statistics ──
@@ -450,7 +451,7 @@ class DocumentAnalysisPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
-        self.setMinimumWidth(650)
+        self.setMinimumWidth(560)
         self.setStyleSheet("background-color: #FFFFFF;")
 
         self._current_context = None
@@ -483,7 +484,7 @@ class DocumentAnalysisPage(QWidget):
         self.document_viewer = DocumentViewer()
         self.document_viewer.history_updated.connect(self._on_history_updated)
         self.document_viewer.page_changed.connect(self._on_page_changed)
-        self.document_viewer.setMinimumWidth(420)
+        self.document_viewer.setMinimumWidth(340)
         splitter.addWidget(self.document_viewer)
 
         # Right Tools Panel (Histogram, Info, OpenCV Tools, History)
@@ -494,13 +495,13 @@ class DocumentAnalysisPage(QWidget):
         self.tools_panel.redo_requested.connect(self.document_viewer.redo)
         self.tools_panel.reset_requested.connect(self.document_viewer.reset_to_original)
         self.tools_panel.save_requested.connect(self.save_processed_requested.emit)
-        self.tools_panel.setMinimumWidth(320)
+        self.tools_panel.setMinimumWidth(310)
         self.tools_panel.setMaximumWidth(700)
 
         splitter.addWidget(self.tools_panel)
-        splitter.setStretchFactor(0, 3)  # document viewer gets ~60%
-        splitter.setStretchFactor(1, 2)  # tools panel gets ~40%
-        splitter.setSizes([750, 420])
+        splitter.setStretchFactor(0, 3)  # document viewer gets ~65%
+        splitter.setStretchFactor(1, 2)  # tools panel gets ~35%
+        splitter.setSizes([850, 420])
 
         layout.addWidget(splitter, 1)
 
@@ -509,15 +510,20 @@ class DocumentAnalysisPage(QWidget):
     def set_current_context(self, context):
         """Receive the global current case/evidence/document context."""
         self._current_context = context
-        if context and context.document:
-            doc = context.document
-            self.tools_panel.set_image_info(
-                resolution=doc.resolution or "—",
-                colorspace=doc.color_space or "RGB",
-                filetype=(doc.file_type or "JPEG").upper(),
-                filesize=f"{doc.file_size:,} bytes" if doc.file_size else "—",
-                pages=str(max(1, doc.page_count))
-            )
+        if not context or not context.document or not getattr(context.document, "file_path", ""):
+            self.clear_workspace()
+            return
+
+        doc = context.document
+        if getattr(self.document_viewer, "_current_path", "") != doc.file_path:
+            self.document_viewer.load_file(doc.file_path, document=doc, emit_signal=False)
+        self.tools_panel.set_image_info(
+            resolution=doc.resolution or "—",
+            colorspace=doc.color_space or "RGB",
+            filetype=(doc.file_type or "JPEG").upper(),
+            filesize=f"{doc.file_size:,} bytes" if doc.file_size else "—",
+            pages=str(max(1, doc.page_count))
+        )
 
     def clear_workspace(self):
         """Completely clear the viewer and reset tools."""

@@ -179,13 +179,17 @@ class ReportsPage(QWidget):
     def set_current_context(self, context):
         """Receive the global current case/evidence/document context."""
         self._current_context = context
+        self._ocr_result = None
         if context and context.case and context.evidence:
             try:
                 from services.db_service import get_db
                 db = get_db()
-                runs = db.get_ocr_runs_for_evidence(context.evidence.evidence_id)
-                if runs:
-                    self._ocr_result = runs[0]
+                doc_ocr = db.get_ocr_results_for_evidence(
+                    context.case.case_id,
+                    context.evidence.evidence_id,
+                )
+                if doc_ocr is not None:
+                    self._ocr_result = doc_ocr
             except Exception as e:
                 import logging
                 logging.getLogger("antordrishti.reports").warning(f"Could not load OCR results for report: {e}")
@@ -197,10 +201,15 @@ class ReportsPage(QWidget):
             return
             
         try:
-            from services.report_service import generate_case_report
+            from services.report_service import ReportGenerator
             import os
             output_dir = os.path.join(os.path.expanduser("~"), "Documents", "Antordrishti_Reports")
-            path = generate_case_report(self._current_context.case, self._current_context.evidence, output_dir)
+            gen = ReportGenerator(output_dir)
+            path = gen.generate_text_report(
+                self._current_context.case,
+                self._current_context.evidence,
+                self._ocr_result,
+            )
             
             with open(path, "r", encoding="utf-8") as f:
                 content = f.read()

@@ -12,12 +12,26 @@ Adheres to digital forensic standards:
 
 import os
 import io
+import time
 import struct
+import hashlib
+import mimetypes
 import zlib
 import json
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Tuple
+
+from services.metadata.exiftool_bridge import run_exiftool_extraction, detect_exiftool
+from services.metadata.gps_forensics import analyze_gps_metadata
+from services.metadata.normalization_and_validation import (
+    extract_icc_profile,
+    extract_makernotes_and_unknown,
+    analyze_embedded_thumbnail,
+    build_normalized_records,
+    build_camera_and_time_sections,
+    run_forensic_consistency_and_findings,
+)
 
 logger = logging.getLogger("antordrishti.metadata")
 
@@ -79,21 +93,47 @@ def detect_file_signature(file_path: str) -> Dict[str, Any]:
             "warning": f"Could not read evidence header: {str(e)}"
         }
 
-    magic_hex = header[:8].hex().upper()
+    magic_hex = header[:12].hex().upper()
     detected = "UNKNOWN"
+    mime_type, _ = mimetypes.guess_type(file_path)
 
-    if header.startswith(b"\xFF\xD8\xFF"):
+    if len(header) == 0:
+        detected = "UNKNOWN"
+    elif header.startswith(b"\xFF\xD8\xFF"):
         detected = "JPEG"
     elif header.startswith(b"\x89PNG\r\n\x1a\n"):
         detected = "PNG"
     elif header.startswith(b"%PDF-"):
         detected = "PDF"
     elif header.startswith(b"II*\x00"):
-        detected = "TIFF (Little Endian)"
+        # Distinguish Canon CR2 RAW (TIFF LE + "CR\x02\x00" at offset 8) from standard TIFF / DNG / NEF / ARW
+        if len(header) >= 12 and header[8:12] == b"CR\x02\x00":
+            detected = "CR2 (Canon RAW)"
+        elif ext in ("DNG", "NEF", "ARW", "ORF", "PEF", "SRW", "RW2"):
+            detected = f"{ext} (TIFF-based RAW)"
+        else:
+            detected = "TIFF (Little Endian)"
     elif header.startswith(b"MM\x00*"):
-        detected = "TIFF (Big Endian)"
+        if ext in ("NEF", "DNG", "ARW", "PEF"):
+            detected = f"{ext} (TIFF-based RAW)"
+        else:
+            detected = "TIFF (Big Endian)"
     elif header.startswith(b"RIFF") and len(header) >= 12 and header[8:12] == b"WEBP":
         detected = "WEBP"
+    elif len(header) >= 12 and header[4:8] == b"ftyp":
+        brand = header[8:12].decode("ascii", errors="replace").lower()
+        if brand in ("heic", "heix", "hevc", "hevx", "heim", "heis"):
+            detected = "HEIC"
+        elif brand in ("mif1", "msf1"):
+            detected = "HEIF"
+        elif brand in ("avif", "avis"):
+            detected = "AVIF"
+        elif brand == "crx ":
+            detected = "CR3 (Canon RAW)"
+        else:
+            detected = f"ISOBMFF ({brand})"
+    elif header.startswith(b"FUJIFILMCCD-RAW"):
+        detected = "RAF (Fujifilm RAW)"
     elif header.startswith(b"BM"):
         detected = "BMP"
     elif header.startswith(b"GIF87a") or header.startswith(b"GIF89a"):
@@ -114,17 +154,31 @@ def detect_file_signature(file_path: str) -> Dict[str, Any]:
         "TIFF": "TIFF",
         "WEBP": "WEBP",
         "BMP": "BMP",
-        "GIF": "GIF"
+        "GIF": "GIF",
+        "HEIC": "HEIC",
+        "HEIF": "HEIF",
+        "AVIF": "AVIF",
+        "CR2": "CR2",
+        "CR3": "CR3",
+        "NEF": "NEF",
+        "ARW": "ARW",
+        "DNG": "DNG",
+        "RAF": "RAF",
     }
     expected_format = ext_mapping.get(ext, ext)
 
     if base_detected != "UNKNOWN" and expected_format and expected_format != base_detected:
-        is_consistent = False
-        warning = f"FORMAT MISMATCH: Declared extension '.{ext}' disagrees with detected container '{detected}' (Magic: {magic_hex[:8]})."
+        # Allow HEIF/HEIC interchangeability gracefully while flagging real container mismatches
+        if {expected_format, base_detected} <= {"HEIC", "HEIF"}:
+            is_consistent = True
+        else:
+            is_consistent = False
+            warning = f"FORMAT MISMATCH: Declared extension '.{ext}' disagrees with detected container '{detected}' (Magic: {magic_hex[:12]})."
 
     return {
         "declared_ext": ext,
         "detected_format": detected,
+        "mime_type": mime_type or "application/octet-stream",
         "magic_hex": magic_hex,
         "is_consistent": is_consistent,
         "warning": warning
@@ -166,16 +220,18 @@ def extract_filesystem_metadata(file_path: str) -> List[Tuple[str, str, str]]:
 
 # ── Image EXIF Extraction ─────────────────────────────────────
 
-def extract_image_exif(file_path: str) -> Dict[str, Any]:
+def extract_image_exif(file_path: str, exiftool_groups: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
     """
-    Extract all available EXIF tags safely using Pillow without modifying evidence.
+    Extract all available EXIF tags safely without modifying evidence.
+    Uses ExifTool grouped output when supplied, Pillow + piexif + exifread otherwise.
     Distinguishes standard, GPS, maker notes, thumbnail, and unknown tags.
     """
-    result = {
+    result: Dict[str, Any] = {
         "present": False,
         "rows": [],
         "gps_present": False,
         "gps_info": {},
+        "gps_raw_tags": {},
         "dates": {},
         "dimensions": {},
         "software": "Not Available",
@@ -184,110 +240,180 @@ def extract_image_exif(file_path: str) -> Dict[str, Any]:
         "has_thumbnail": False,
         "thumbnail_bytes": b"",
         "thumbnail_dims": None,
-        "unknown_tags": []
+        "unknown_tags": [],
+        "tag_dict": {},
+        "warnings": [],
     }
 
+    if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
+        result["rows"].append(("EXIF Status", "Cannot extract EXIF from missing or zero-byte file.", "EXIF"))
+        return result
+
+    tag_dict: Dict[str, Any] = {}
+    gps_raw_dict: Dict[str, Any] = {}
+
+    # 1. Primary Pillow image open + ExifTags parse
+    pillow_opened = False
     try:
         from PIL import Image, ExifTags
         with Image.open(file_path) as img:
+            pillow_opened = True
             result["dimensions"]["decoded_width"] = img.width
             result["dimensions"]["decoded_height"] = img.height
             result["dimensions"]["mode"] = img.mode
+            result["dimensions"]["format"] = img.format
+            result["dimensions"]["frames"] = getattr(img, "n_frames", 1)
 
             exif = img.getexif()
-            if not exif or len(exif) == 0:
-                result["rows"].append(("EXIF Status", "EXIF metadata was not present in this file.", "EXIF"))
-                return result
-
-            result["present"] = True
-            tag_dict = {}
-
-            # 1. Main IFD0 tags
-            for tag_id, value in exif.items():
-                tag_name = ExifTags.TAGS.get(tag_id, f"Tag_0x{tag_id:04X} ({tag_id})")
-                tag_dict[tag_name] = value
-
-            # 2. ExifIFD (SubIFD)
-            try:
-                exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
-                for tag_id, value in exif_ifd.items():
-                    tag_name = ExifTags.TAGS.get(tag_id, f"Tag_0x{tag_id:04X} ({tag_id})")
+            if exif and len(exif) > 0:
+                result["present"] = True
+                for tag_id, value in exif.items():
+                    if tag_id in ExifTags.TAGS:
+                        tag_name = ExifTags.TAGS[tag_id]
+                    else:
+                        tag_name = f"Tag_0x{tag_id:04X} ({tag_id})"
+                        result["unknown_tags"].append((tag_name, f"<Binary {len(value)} B>" if isinstance(value, bytes) and len(value) > 64 else str(value)))
                     tag_dict[tag_name] = value
-            except Exception:
-                pass
 
-            # 3. GPS IFD
-            try:
-                gps_ifd = exif.get_ifd(ExifTags.IFD.GPSInfo)
-                if gps_ifd:
-                    result["gps_present"] = True
-                    for g_id, g_val in gps_ifd.items():
-                        g_name = ExifTags.GPSTAGS.get(g_id, f"GPS_0x{g_id:04X}")
-                        result["gps_info"][g_name] = str(g_val)
-            except Exception:
-                pass
-
-            # 4. IFD1 (Thumbnail)
-            try:
-                ifd1 = exif.get_ifd(ExifTags.IFD.IFD1)
-                if ifd1:
-                    result["has_thumbnail"] = True
-                    t_width = ifd1.get(ExifTags.Base.ImageWidth)
-                    t_height = ifd1.get(ExifTags.Base.ImageLength)
-                    if t_width and t_height:
-                        result["thumbnail_dims"] = (int(t_width), int(t_height))
-            except Exception:
-                pass
-
-            # Also check raw exif thumbnail bytes if supported
-            try:
-                if hasattr(img, "_getexif"):
-                    raw_e = img._getexif()
-                    # Check JPEG thumbnail marker in raw EXIF
-            except Exception:
-                pass
-
-            # Parse fields
-            result["camera_make"] = str(tag_dict.get("Make") or "Not Available")
-            result["camera_model"] = str(tag_dict.get("Model") or "Not Available")
-            result["software"] = str(tag_dict.get("Software") or "Not Available")
-
-            # Extract specific dates
-            for d_field in ["DateTime", "DateTimeOriginal", "DateTimeDigitized"]:
-                val = tag_dict.get(d_field)
-                if val:
-                    result["dates"][d_field] = str(val)
-
-            # EXIF dimensions
-            exif_w = tag_dict.get("PixelXDimension") or tag_dict.get("ImageWidth")
-            exif_h = tag_dict.get("PixelYDimension") or tag_dict.get("ImageLength")
-            if exif_w and exif_h:
+                # 2. ExifIFD (SubIFD)
                 try:
-                    result["dimensions"]["exif_width"] = int(exif_w)
-                    result["dimensions"]["exif_height"] = int(exif_h)
-                except (ValueError, TypeError):
+                    exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
+                    for tag_id, value in exif_ifd.items():
+                        if tag_id in ExifTags.TAGS:
+                            tag_name = ExifTags.TAGS[tag_id]
+                        else:
+                            tag_name = f"Tag_0x{tag_id:04X} ({tag_id})"
+                            result["unknown_tags"].append((tag_name, f"<Binary {len(value)} B>" if isinstance(value, bytes) and len(value) > 64 else str(value)))
+                        tag_dict[tag_name] = value
+                except Exception as e:
+                    result["warnings"].append(f"ExifIFD read notice: {e}")
+
+                # 3. GPS IFD (keep BOTH raw typed dict for accurate DMS math AND stringified dict)
+                try:
+                    gps_ifd = exif.get_ifd(ExifTags.IFD.GPSInfo)
+                    if gps_ifd:
+                        result["gps_present"] = True
+                        for g_id, g_val in gps_ifd.items():
+                            g_name = ExifTags.GPSTAGS.get(g_id, f"GPS_0x{g_id:04X}")
+                            gps_raw_dict[g_name] = g_val
+                            result["gps_info"][g_name] = str(g_val)
+                except Exception as e:
+                    result["warnings"].append(f"GPS IFD read notice: {e}")
+
+                # 4. IFD1 (Thumbnail)
+                try:
+                    ifd1 = exif.get_ifd(ExifTags.IFD.IFD1)
+                    if ifd1:
+                        result["has_thumbnail"] = True
+                        t_width = ifd1.get(ExifTags.Base.ImageWidth)
+                        t_height = ifd1.get(ExifTags.Base.ImageLength)
+                        if t_width and t_height:
+                            result["thumbnail_dims"] = (int(t_width), int(t_height))
+                except Exception:
                     pass
-
-            # Build rows
-            for k, v in sorted(tag_dict.items(), key=lambda x: str(x[0])):
-                # Filter out giant binary blobs (like raw MakerNote or ICC) for table display
-                if isinstance(v, bytes) and len(v) > 64:
-                    val_str = f"<Binary Data: {len(v)} bytes>"
-                else:
-                    val_str = str(v)
-                result["rows"].append((str(k), val_str, "EXIF"))
-
-            # Append GPS rows
-            if result["gps_present"]:
-                result["rows"].append(("GPS Present", "YES", "EXIF GPS"))
-                for gk, gv in sorted(result["gps_info"].items()):
-                    result["rows"].append((f"GPS {gk}", str(gv), "EXIF GPS"))
-            else:
-                result["rows"].append(("GPS Present", "NO", "EXIF GPS"))
-
     except Exception as e:
-        logger.warning(f"Error reading EXIF from {file_path}: {e}")
-        result["rows"].append(("EXIF Status", f"EXIF extraction encountered warning: {str(e)}", "EXIF"))
+        logger.debug(f"Pillow EXIF notice for {file_path}: {e}")
+        result["warnings"].append(f"Pillow decoder notice: {e}")
+
+    # 2. Fallback / Supplement with exifread for JPEG, TIFF, HEIC, or RAW (skip PNG/BMP/GIF when Pillow opened cleanly)
+    is_exifread_target = file_path.lower().endswith((".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf"))
+    if (not result["present"] or not pillow_opened) and (is_exifread_target or not pillow_opened):
+        try:
+            import exifread
+            with open(file_path, "rb") as f:
+                tags = exifread.process_file(f, details=False)
+            for full_k, tag_obj in tags.items():
+                if full_k in ("JPEGThumbnail", "TIFFThumbnail"):
+                    result["has_thumbnail"] = True
+                    continue
+                if " " in full_k:
+                    grp, tname = full_k.split(" ", 1)
+                else:
+                    grp, tname = "EXIF", full_k
+                if grp == "GPS":
+                    result["gps_present"] = True
+                    gps_raw_dict.setdefault(tname, tag_obj.values if hasattr(tag_obj, "values") else str(tag_obj))
+                    result["gps_info"].setdefault(tname, str(tag_obj))
+                else:
+                    result["present"] = True
+                    tag_dict.setdefault(tname, str(tag_obj))
+                    if tname.startswith("Tag 0x"):
+                        result["unknown_tags"].append((tname, str(tag_obj)))
+        except Exception as e:
+            if not pillow_opened:
+                result["warnings"].append(f"exifread fallback notice: {e}")
+
+    # 3. Merge ExifTool -G1 EXIF/GPS groups if available (retaining Pillow/exifread raw GPS tuples when present)
+    if exiftool_groups:
+        for grp_name in ("EXIF", "IFD0", "ExifIFD", "IFD1", "Composite"):
+            et_exif = exiftool_groups.get(grp_name, {})
+            if et_exif:
+                result["present"] = True
+                for k, v in et_exif.items():
+                    if k.startswith("GPS"):
+                        result["gps_present"] = True
+                        gps_raw_dict.setdefault(k, v)
+                        result["gps_info"].setdefault(k, str(v))
+                    else:
+                        tag_dict.setdefault(k, v)
+        et_gps = exiftool_groups.get("GPS", {})
+        if et_gps:
+            result["gps_present"] = True
+            for k, v in et_gps.items():
+                gps_raw_dict.setdefault(k, v)
+                result["gps_info"].setdefault(k, str(v))
+
+    if not result["present"] and not result["gps_present"]:
+        result["rows"].append(("EXIF Status", "EXIF metadata was not present in this file.", "EXIF"))
+        return result
+
+    # Also store raw GPS tag values for accurate DMS->decimal parsing
+    result["gps_raw_tags"] = gps_raw_dict
+    result["tag_dict"] = tag_dict
+
+    # Parse primary summary fields cleanly without fabricating
+    result["camera_make"] = str(tag_dict.get("Make") or "Not Available").strip() or "Not Available"
+    result["camera_model"] = str(tag_dict.get("Model") or "Not Available").strip() or "Not Available"
+    result["software"] = str(tag_dict.get("Software") or "Not Available").strip() or "Not Available"
+    result["serial_number"] = str(
+        tag_dict.get("BodySerialNumber")
+        or tag_dict.get("SerialNumber")
+        or tag_dict.get("InternalSerialNumber")
+        or "Not Available"
+    ).strip() or "Not Available"
+    result["lens_model"] = str(tag_dict.get("LensModel") or "Not Available").strip() or "Not Available"
+
+    # Extract specific dates
+    for d_field in ["DateTime", "DateTimeOriginal", "DateTimeDigitized"]:
+        val = tag_dict.get(d_field)
+        if val:
+            result["dates"][d_field] = str(val)
+
+    # EXIF dimensions
+    exif_w = tag_dict.get("PixelXDimension") or tag_dict.get("ImageWidth") or tag_dict.get("ExifImageWidth")
+    exif_h = tag_dict.get("PixelYDimension") or tag_dict.get("ImageLength") or tag_dict.get("ExifImageHeight")
+    if exif_w and exif_h:
+        try:
+            result["dimensions"]["exif_width"] = int(exif_w)
+            result["dimensions"]["exif_height"] = int(exif_h)
+        except (ValueError, TypeError):
+            pass
+
+    # Build clean Property | Value | Source rows
+    for k, v in sorted(tag_dict.items(), key=lambda x: str(x[0])):
+        if isinstance(v, (bytes, bytearray)) and len(v) > 64:
+            val_str = f"<Binary Data: {len(v)} bytes>"
+        else:
+            val_str = str(v)
+        result["rows"].append((str(k), val_str, "EXIF"))
+
+    # Append GPS rows
+    if result["gps_present"]:
+        result["rows"].append(("GPS Present", "YES", "EXIF GPS"))
+        for gk, gv in sorted(result["gps_info"].items()):
+            result["rows"].append((f"GPS {gk}", str(gv), "EXIF GPS"))
+    else:
+        result["rows"].append(("GPS Present", "NO", "EXIF GPS"))
 
     return result
 
@@ -321,34 +447,38 @@ def extract_xmp_metadata(file_path: str) -> Dict[str, Any]:
         except Exception as e:
             logger.debug(f"PyMuPDF XMP extraction notice: {e}")
 
-    # Check for Image XMP
+    # Check for Image XMP without triggering Pillow's defusedxml UserWarning
     if not raw_xmp:
         try:
             from PIL import Image
             with Image.open(file_path) as img:
-                if hasattr(img, "getxmp"):
-                    xmp_dict = img.getxmp()
-                    if xmp_dict:
-                        result["present"] = True
-                        _flatten_xmp_dict(xmp_dict, result["rows"])
-                # Also check img.info for raw xmp packet
+                # Check raw info bytes first (avoids defusedxml warning)
                 if "xmp" in img.info:
                     raw_xmp_val = img.info["xmp"]
                     if isinstance(raw_xmp_val, bytes):
                         raw_xmp = raw_xmp_val.decode("utf-8", errors="ignore")
                     elif isinstance(raw_xmp_val, str):
                         raw_xmp = raw_xmp_val
+                if not raw_xmp and "XML:com.adobe.xmp" in img.info:
+                    raw_xmp_val = img.info["XML:com.adobe.xmp"]
+                    raw_xmp = raw_xmp_val.decode("utf-8", errors="ignore") if isinstance(raw_xmp_val, bytes) else str(raw_xmp_val)
         except Exception as e:
             logger.debug(f"Pillow XMP extraction notice: {e}")
 
-    # Fallback container scan if not found yet (APP1 for JPEG, iTXt for PNG)
+    # Fallback container scan if not found yet (APP1 for JPEG, iTXt for PNG, ISOBMFF/RAW)
     if not raw_xmp and os.path.exists(file_path):
         raw_xmp = _scan_container_for_xmp(file_path)
 
     if raw_xmp:
         result["present"] = True
         result["raw_packet"] = raw_xmp[:20000]  # Store up to 20KB preview
-        _parse_xmp_xml(raw_xmp, result)
+        # Strip any DOCTYPE / ENTITY declaration safely before parsing XML (case-insensitive)
+        safe_xml = raw_xmp
+        low_xml = safe_xml.lower()
+        if "<!doctype" in low_xml or "<!entity" in low_xml:
+            logger.warning("XMP XML contains DOCTYPE/ENTITY declaration; skipping XML DOM expansion for safety.")
+        else:
+            _parse_xmp_xml(safe_xml, result)
 
     if not result["rows"]:
         result["rows"].append(("XMP Status", "No embedded XMP metadata packet detected in this document.", "XMP"))
@@ -357,7 +487,7 @@ def extract_xmp_metadata(file_path: str) -> Dict[str, Any]:
 
 
 def _scan_container_for_xmp(file_path: str) -> str:
-    """Scan file stream for standard XMP packet wrapper <?xpacket begin ... <?xpacket end."""
+    """Scan file stream for standard XMP packet wrapper <x:xmpmeta ... </x:xmpmeta>."""
     try:
         with open(file_path, "rb") as f:
             data = f.read(512 * 1024)  # Search initial 512KB
@@ -366,10 +496,12 @@ def _scan_container_for_xmp(file_path: str) -> str:
             start = data.find(b"<xmpmeta")
         if start != -1:
             end = data.find(b"</x:xmpmeta>", start)
+            end_len = 12
             if end == -1:
                 end = data.find(b"</xmpmeta>", start)
+                end_len = 10
             if end != -1:
-                return data[start:end + 12].decode("utf-8", errors="ignore")
+                return data[start:end + end_len].decode("utf-8", errors="ignore")
     except Exception:
         pass
     return ""
@@ -407,17 +539,12 @@ def _parse_xmp_xml(xml_content: str, result: Dict[str, Any]):
                 local_name = tag
 
             text = (elem.text or "").strip()
-            if text and len(text) < 500 and not text.startswith("\n"):
+            if text:
                 prop_name = f"{local_name}"
                 if any(x in ns.lower() for x in ["adobe", "photoshop", "dc", "xmp", "rights"]):
-                    # Qualified name
                     short_ns = ns.split("/")[-2] if "/" in ns else ns
                     prop_name = f"{short_ns}:{local_name}"
-                
-                # Deduplicate if already present
-                existing = [r[0] for r in result["rows"]]
-                if prop_name not in existing:
-                    result["rows"].append((prop_name, text, "XMP"))
+                result["rows"].append((prop_name, text if len(text) <= 2000 else text[:2000] + "…", "XMP"))
 
             # Check attributes
             for attr_k, attr_v in elem.attrib.items():
@@ -570,7 +697,9 @@ def inspect_jpeg_structure(file_path: str) -> Dict[str, Any]:
             break
 
         seg_len = struct.unpack(">H", data[pos:pos+2])[0]
-        payload = data[pos+2:pos+seg_len]
+        if seg_len < 2:
+            break
+        payload = data[pos+2:min(length, pos+seg_len)]
 
         m_info = {
             "marker": f"0xFF{marker:02X}",
@@ -594,7 +723,10 @@ def inspect_jpeg_structure(file_path: str) -> Dict[str, Any]:
                 d_pos += 1
                 t_bytes = 128 if precision == 16 else 64
                 if d_pos + t_bytes <= len(payload):
-                    t_vals = list(payload[d_pos:d_pos+t_bytes])
+                    if precision == 16:
+                        t_vals = list(struct.unpack(">64H", payload[d_pos:d_pos+128]))
+                    else:
+                        t_vals = list(payload[d_pos:d_pos+64])
                     dqt_tables.append({
                         "table_id": table_id,
                         "precision": f"{precision}-bit",
@@ -605,7 +737,7 @@ def inspect_jpeg_structure(file_path: str) -> Dict[str, Any]:
                     break
 
         # 3. APP0 (JFIF inspection)
-        elif marker == 0xE0 and payload.startswith(b"JFIF\x00"):
+        elif marker == 0xE0 and payload.startswith(b"JFIF\x00") and len(payload) >= 7:
             ver_maj = payload[5]
             ver_min = payload[6]
             result["observed_encoding"].append(f"JFIF Version {ver_maj}.{ver_min:02d}")
@@ -698,13 +830,23 @@ def inspect_png_structure(file_path: str) -> Dict[str, Any]:
                 return result
 
             result["is_png"] = True
+            _max_chunk_bytes = 16 * 1024 * 1024
             while True:
                 len_bytes = f.read(4)
                 if len(len_bytes) < 4:
                     break
                 length = struct.unpack(">I", len_bytes)[0]
-                chunk_type = f.read(4).decode("ascii", errors="replace")
+                type_bytes = f.read(4)
+                if len(type_bytes) < 4:
+                    break
+                chunk_type = type_bytes.decode("ascii", errors="replace")
+                if length > _max_chunk_bytes:
+                    result["chunks"].append({"type": chunk_type, "length": length})
+                    f.seek(length + 4, os.SEEK_CUR)
+                    continue
                 chunk_data = f.read(length)
+                if len(chunk_data) < length:
+                    break
                 f.read(4)  # Skip CRC
 
                 result["chunks"].append({"type": chunk_type, "length": length})
@@ -724,12 +866,32 @@ def inspect_png_structure(file_path: str) -> Dict[str, Any]:
                         result["text_metadata"][k_str] = v_str
                         result["rows"].append((k_str, v_str, "PNG tEXt"))
 
+                elif chunk_type == "zTXt":
+                    if b"\x00" in chunk_data:
+                        import zlib
+                        k, rest = chunk_data.split(b"\x00", 1)
+                        if len(rest) >= 1 and rest[0] == 0:
+                            try:
+                                v_str = zlib.decompress(rest[1:]).decode("latin1", errors="replace")
+                                k_str = k.decode("latin1", errors="replace")
+                                result["text_metadata"][k_str] = v_str
+                                result["rows"].append((k_str, v_str, "PNG zTXt"))
+                            except Exception:
+                                pass
+
                 elif chunk_type == "iTXt":
-                    parts = chunk_data.split(b"\x00", 3)
-                    if len(parts) >= 4:
+                    parts = chunk_data.split(b"\x00", 4)
+                    if len(parts) >= 5:
                         k_str = parts[0].decode("utf-8", errors="replace")
-                        # parts[1] is comp flag, parts[2] is comp method, etc.
-                        v_str = parts[3].decode("utf-8", errors="replace")
+                        comp_flag = parts[1][0] if parts[1] else 0
+                        raw_text = parts[4]
+                        if comp_flag == 1:
+                            try:
+                                import zlib
+                                raw_text = zlib.decompress(raw_text)
+                            except Exception:
+                                pass
+                        v_str = raw_text.decode("utf-8", errors="replace")
                         result["text_metadata"][k_str] = v_str
                         result["rows"].append((k_str, v_str, "PNG iTXt"))
 
@@ -1139,54 +1301,265 @@ def build_metadata_timeline(
 
 # ── Master Forensic Examination Orchestrator ──────────────────
 
-def examine_evidence_metadata(file_path: str, case_id: str = "", evidence_id: str = "") -> Dict[str, Any]:
+def _compute_file_sha256_ro(file_path: str) -> str:
+    """Compute SHA-256 digest strictly in read-only streaming mode."""
+    if not file_path or not os.path.isfile(file_path):
+        return ""
+    h = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        while True:
+            chunk = f.read(262144)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _inspect_isobmff_or_raw_rows(file_path: str, det_fmt: str, exiftool_groups: Dict[str, Dict[str, Any]]) -> List[Tuple[str, str, str]]:
+    """Provide container details for HEIC/HEIF/AVIF/CR3 and Camera RAW formats."""
+    rows: List[Tuple[str, str, str]] = [("Container Format", det_fmt, "Container Signature")]
+    if any(k in det_fmt for k in ("HEIC", "HEIF", "AVIF", "CR3")):
+        try:
+            with open(file_path, "rb") as f:
+                head = f.read(4096)
+            brands = []
+            if len(head) >= 16 and head[4:8] == b"ftyp":
+                box_size = struct.unpack(">I", head[0:4])[0]
+                major = head[8:12].decode("ascii", errors="replace")
+                minor = struct.unpack(">I", head[12:16])[0]
+                rows.append(("Major Brand", f"{major} (minor {minor})", "ISOBMFF ftyp"))
+                for off in range(16, min(box_size, len(head) - 3), 4):
+                    b = head[off:off + 4].decode("ascii", errors="replace")
+                    if b.strip("\x00 "):
+                        brands.append(b)
+                if brands:
+                    rows.append(("Compatible Brands", ", ".join(brands), "ISOBMFF ftyp"))
+        except Exception:
+            pass
+    for grp_name in ("File", "QuickTime", "MakerNotes", "Composite"):
+        grp = exiftool_groups.get(grp_name, {})
+        for k, v in sorted(grp.items()):
+            rows.append((str(k), str(v), f"ExifTool {grp_name}"))
+    return rows
+
+
+def examine_evidence_metadata(
+    file_path: str,
+    case_id: str = "",
+    evidence_id: str = "",
+    expected_sha256: str = "",
+) -> Dict[str, Any]:
     """
     Master forensic examination function for an evidence file.
-    Produces comprehensive, reproducible forensic results across all supported formats.
+    Produces comprehensive, reproducible, read-only forensic results across all supported formats.
     """
+    t0 = time.perf_counter()
     start_time = datetime.now(IST_TZ)
 
-    # 1. Magic Bytes & Signature
-    sig_info = detect_file_signature(file_path)
+    # 1. Pre-examination read-only SHA-256 verification
+    pre_sha256 = _compute_file_sha256_ro(file_path)
 
-    # 2. Filesystem Info
+    # 2. Magic Bytes & Signature
+    sig_info = detect_file_signature(file_path)
+    det_fmt = sig_info.get("detected_format", "UNKNOWN")
+    is_missing_or_empty = (
+        not os.path.exists(file_path)
+        or (os.path.isfile(file_path) and os.path.getsize(file_path) == 0)
+    )
+
+    # 3. Filesystem Info
     fs_rows = extract_filesystem_metadata(file_path)
 
-    # 3. EXIF Info
-    exif_info = extract_image_exif(file_path)
+    # 4. Optional ExifTool single-pass extraction (when installed locally)
+    et_data = {"available": False, "used": False, "version": "", "groups": {}, "flat_tags": [], "warnings": [], "error": ""}
+    if not is_missing_or_empty:
+        et_data = run_exiftool_extraction(file_path)
+    et_groups = et_data.get("groups", {})
 
-    # 4. XMP Info
-    xmp_info = extract_xmp_metadata(file_path)
+    # 5. Format-specific selective extraction (avoids redundant failed opens on PDF/corrupt files)
+    is_pdf = ("PDF" in det_fmt) or (det_fmt == "UNKNOWN" and file_path.lower().endswith(".pdf"))
+    is_jpeg = "JPEG" in det_fmt
+    is_png = "PNG" in det_fmt
+    is_tiff = "TIFF" in det_fmt
+    is_webp = "WEBP" in det_fmt
+    is_heif_or_raw = any(t in det_fmt for t in ("HEIC", "HEIF", "AVIF", "CR2", "CR3", "NEF", "ARW", "DNG", "RAF", "RAW"))
 
-    # 5. IPTC Info
-    iptc_info = extract_iptc_metadata(file_path)
+    exif_info: Dict[str, Any] = {
+        "present": False, "rows": [], "gps_present": False, "gps_info": {}, "gps_raw_tags": {},
+        "dates": {}, "dimensions": {}, "software": "Not Available",
+        "camera_make": "Not Available", "camera_model": "Not Available",
+        "has_thumbnail": False, "thumbnail_bytes": b"", "thumbnail_dims": None,
+        "unknown_tags": [], "tag_dict": {}, "warnings": [],
+    }
+    iptc_info: Dict[str, Any] = {"present": False, "rows": [("IPTC Status", "Not applicable for this container.", "IPTC")]}
+    jpeg_info: Dict[str, Any] = {"is_jpeg": False, "markers": [], "comments": [], "quantization_tables": [], "estimated_quality": None, "rows": [], "observed_encoding": []}
+    png_info: Dict[str, Any] = {"is_png": False, "chunks": [], "text_metadata": {}, "rows": []}
+    tiff_info: Dict[str, Any] = {"is_tiff": False, "byte_order": "", "rows": []}
+    webp_info: Dict[str, Any] = {"is_webp": False, "chunks": [], "rows": []}
+    pdf_info: Dict[str, Any] = {
+        "is_pdf": False, "rows": [], "info": {}, "page_count": 0, "is_encrypted": False,
+        "is_linearized": False, "pdf_version": "Not Available", "objects_count": 0,
+        "embedded_images": [], "page_classification": [], "native_text": "", "security_flags": [],
+    }
+    icc_info: Dict[str, Any] = {"present": False, "description": "Not Available", "color_space": "Not Available", "rows": [("ICC Profile Present", "NO", "ICC Profile")]}
+    makernotes_info: Dict[str, Any] = {"present": False, "maker_note_bytes": 0, "maker_note_sha256": "", "rows": [], "unknown_rows": []}
+    thumb_info: Dict[str, Any] = {"present": False, "comparison_status": "ABSENT", "rows": [("Embedded Thumbnail", "Not Present", "Thumbnail Inspector")]}
+    extra_container_rows: List[Tuple[str, str, str]] = []
 
-    # 6. JPEG Container Info
-    jpeg_info = inspect_jpeg_structure(file_path)
+    if not is_missing_or_empty:
+        xmp_info = extract_xmp_metadata(file_path)
+        if et_groups and not xmp_info.get("present"):
+            xmp_et_rows = []
+            for gk, gdict in et_groups.items():
+                if (gk == "XMP" or gk.startswith("XMP-")) and isinstance(gdict, dict):
+                    for k, v in sorted(gdict.items()):
+                        xmp_et_rows.append((str(k), str(v), f"ExifTool {gk}"))
+            if xmp_et_rows:
+                xmp_info["present"] = True
+                xmp_info["rows"] = xmp_et_rows
 
-    # 7. PNG Container Info
-    png_info = inspect_png_structure(file_path)
+        if is_pdf:
+            pdf_info = inspect_pdf_forensics(file_path)
+        else:
+            if det_fmt != "UNKNOWN" or file_path.lower().endswith((".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp", ".gif", ".heic", ".heif", ".dng", ".cr2", ".cr3", ".nef", ".arw")):
+                exif_info = extract_image_exif(file_path, exiftool_groups=et_groups)
+                iptc_info = extract_iptc_metadata(file_path)
+                if et_groups.get("IPTC") and not iptc_info.get("present"):
+                    iptc_info["present"] = True
+                    iptc_info["rows"] = [(str(k), str(v), "ExifTool IPTC") for k, v in sorted(et_groups["IPTC"].items())]
+                icc_info = extract_icc_profile(file_path, exiftool_groups=et_groups)
+                makernotes_info = extract_makernotes_and_unknown(file_path, exif_info, exiftool_groups=et_groups)
 
-    # 8. TIFF Container Info
-    tiff_info = inspect_tiff_structure(file_path)
+                dec_dims = (
+                    exif_info.get("dimensions", {}).get("decoded_width"),
+                    exif_info.get("dimensions", {}).get("decoded_height"),
+                )
+                orient_val = None
+                try:
+                    if exif_info.get("tag_dict", {}).get("Orientation") is not None:
+                        orient_val = int(exif_info["tag_dict"]["Orientation"])
+                except Exception:
+                    pass
+                thumb_info = analyze_embedded_thumbnail(file_path, exif_info, dec_dims, orient_val)
 
-    # 9. WebP Container Info
-    webp_info = inspect_webp_structure(file_path)
+            if is_jpeg:
+                jpeg_info = inspect_jpeg_structure(file_path)
+            elif is_png:
+                png_info = inspect_png_structure(file_path)
+            elif is_tiff:
+                tiff_info = inspect_tiff_structure(file_path)
+            elif is_webp:
+                webp_info = inspect_webp_structure(file_path)
+            elif is_heif_or_raw:
+                extra_container_rows = _inspect_isobmff_or_raw_rows(file_path, det_fmt, et_groups)
+    else:
+        xmp_info = {"present": False, "rows": [("XMP Status", "File missing or empty.", "XMP")], "raw_packet": "", "namespaces": {}}
 
-    # 10. PDF Forensics
-    pdf_info = inspect_pdf_forensics(file_path)
+    # 6. Dedicated GPS Forensic Analysis
+    gps_info = analyze_gps_metadata(
+        exif_info.get("gps_raw_tags", {}),
+        xmp_rows=xmp_info.get("rows", []),
+        exiftool_groups=et_groups,
+    )
+    if gps_info.get("present"):
+        exif_info["gps_present"] = True
 
-    # 11. Consistency & Flags
-    consistency = check_metadata_consistency(sig_info, fs_rows, exif_info, pdf_info, xmp_info)
+    # 7. Categorized Camera & Date/Time sections + Normalized Field Records
+    camera_rows, datetime_rows = build_camera_and_time_sections(
+        exif_info=exif_info,
+        gps_info=gps_info,
+        xmp_info=xmp_info,
+        iptc_info=iptc_info,
+        pdf_info=pdf_info,
+        fs_rows=fs_rows,
+    )
+    normalized_records = build_normalized_records(
+        exif_info=exif_info,
+        gps_info=gps_info,
+        xmp_info=xmp_info,
+        iptc_info=iptc_info,
+        icc_info=icc_info,
+    )
 
-    # 12. Timeline
+    # 8. Extraction Warnings & Outcome Classification
+    extraction_warnings: List[str] = []
+    extraction_warnings.extend(et_data.get("warnings", []))
+    if et_data.get("error"):
+        extraction_warnings.append(et_data["error"])
+    extraction_warnings.extend(exif_info.get("warnings", []))
+    extraction_warnings.extend(gps_info.get("warnings", []))
+    extraction_warnings = list(dict.fromkeys([w for w in extraction_warnings if w]))
+
+    # 9. Rule-Based Forensic Consistency & Structured Findings
+    consistency = run_forensic_consistency_and_findings(
+        evidence_id=evidence_id,
+        sig_info=sig_info,
+        fs_rows=fs_rows,
+        exif_info=exif_info,
+        gps_info=gps_info,
+        xmp_info=xmp_info,
+        iptc_info=iptc_info,
+        icc_info=icc_info,
+        makernotes_info=makernotes_info,
+        thumb_info=thumb_info,
+        pdf_info=pdf_info,
+        extraction_warnings=extraction_warnings,
+    )
+
+    # 10. Timeline (enriched with GPS UTC & normalized formats)
     timeline = build_metadata_timeline(fs_rows, exif_info, pdf_info, xmp_info)
+    if gps_info.get("present") and gps_info.get("gps_datetime_utc") not in ("", "Not Available"):
+        timeline.append({
+            "source": "EXIF GPS",
+            "event": "GPS UTC Timestamp",
+            "timestamp_str": gps_info["gps_datetime_utc"],
+        })
 
-    # Summary determinations
-    has_meta = exif_info.get("present") or xmp_info.get("present") or (pdf_info.get("is_pdf") and pdf_info.get("info"))
+    # 11. Post-examination SHA-256 verification (verifies evidence remained immutable)
+    post_sha256 = _compute_file_sha256_ro(file_path)
+    hash_verified = bool(pre_sha256 and post_sha256 and pre_sha256 == post_sha256)
+    acq_match = (expected_sha256.lower() == post_sha256.lower()) if (expected_sha256 and post_sha256) else None
+
+    # 12. Extraction outcome status
+    has_meta = bool(
+        exif_info.get("present")
+        or xmp_info.get("present")
+        or iptc_info.get("present")
+        or icc_info.get("present")
+        or gps_info.get("present")
+        or makernotes_info.get("present")
+        or (pdf_info.get("is_pdf") and pdf_info.get("info"))
+    )
+    if is_missing_or_empty:
+        extraction_outcome = "FAILED"
+    elif det_fmt == "UNKNOWN":
+        extraction_outcome = "UNSUPPORTED_FORMAT"
+    elif not has_meta:
+        extraction_outcome = "SUPPORTED_METADATA_ABSENT"
+    elif extraction_warnings:
+        extraction_outcome = "PARTIAL"
+    else:
+        extraction_outcome = "SUCCESS"
+
     status_summary = "PRESENT" if has_meta else "LIMITED"
+    parsers_used: List[str] = []
+    if et_data.get("used"):
+        parsers_used.append(f"ExifTool {et_data.get('version', '')}".strip())
+    parsers_used.extend(["Pillow", "piexif", "exifread", "Antordrishti Binary Container Engine"])
+    if is_pdf:
+        parsers_used.append("PyMuPDF (PDF)")
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    extracted_field_count = (
+        len([r for r in exif_info.get("rows", []) if not r[0].endswith("Status")])
+        + len([r for r in xmp_info.get("rows", []) if not r[0].endswith("Status")])
+        + len([r for r in iptc_info.get("rows", []) if not r[0].endswith("Status")])
+        + len([r for r in pdf_info.get("rows", []) if r[1] != "Not Available"])
+        + len([r for r in makernotes_info.get("rows", []) if not r[0].endswith("Status")])
+    )
 
     exam_result = {
+        "schema_version": 2,
         "case_id": case_id,
         "evidence_id": evidence_id,
         "file_path": file_path,
@@ -1195,26 +1568,60 @@ def examine_evidence_metadata(file_path: str, case_id: str = "", evidence_id: st
         "signature": sig_info,
         "filesystem_rows": fs_rows,
         "exif": exif_info,
+        "gps": gps_info,
         "xmp": xmp_info,
         "iptc": iptc_info,
+        "icc": icc_info,
+        "makernotes": makernotes_info,
+        "thumbnail": thumb_info,
         "jpeg": jpeg_info,
         "png": png_info,
         "tiff": tiff_info,
         "webp": webp_info,
         "pdf": pdf_info,
+        "extra_container_rows": extra_container_rows,
+        "camera_rows": camera_rows,
+        "datetime_rows": datetime_rows,
+        "normalized_records": normalized_records,
         "consistency": consistency,
+        "findings": consistency.get("findings", []),
         "timeline": timeline,
+        "exiftool_used": bool(et_data.get("used")),
+        "exiftool_groups": et_groups,
+        "extraction_outcome": extraction_outcome,
+        "extraction_warnings": extraction_warnings,
+        "engine_info": {
+            "primary_engine": f"ExifTool {et_data.get('version')}" if et_data.get("used") else "Native Multi-Parser (ExifTool Not Installed)",
+            "exiftool_available": bool(et_data.get("available")),
+            "exiftool_version": et_data.get("version", ""),
+            "parsers_used": parsers_used,
+            "elapsed_ms": elapsed_ms,
+        },
+        "integrity": {
+            "pre_exam_sha256": pre_sha256,
+            "post_exam_sha256": post_sha256,
+            "expected_acquisition_sha256": expected_sha256 or pre_sha256,
+            "file_unchanged": hash_verified,
+            "matches_acquisition_hash": acq_match if acq_match is not None else hash_verified,
+        },
         "summary": {
             "metadata_status": status_summary,
-            "detected_format": sig_info.get("detected_format", "UNKNOWN"),
+            "extraction_outcome": extraction_outcome,
+            "detected_format": det_fmt,
+            "extracted_field_count": extracted_field_count,
             "exif_present": "Present" if exif_info.get("present") else "Not Available",
             "xmp_present": "Present" if xmp_info.get("present") else "Not Available",
             "iptc_present": "Present" if iptc_info.get("present") else "Not Available",
-            "gps_present": "Present" if exif_info.get("gps_present") else "Not Available",
+            "icc_present": "Present" if icc_info.get("present") else "Not Available",
+            "makernotes_present": "Present" if makernotes_info.get("present") else "Not Available",
+            "gps_present": gps_info.get("status", "ABSENT") if gps_info.get("present") else "Not Available",
+            "thumbnail_present": "Present" if thumb_info.get("present") else "Not Available",
             "software_present": "Present" if consistency.get("software_indicators") else "Not Available",
             "inconsistency_count": len(consistency.get("inconsistencies", [])),
-            "flags": consistency.get("flags", [])
-        }
+            "finding_count": len(consistency.get("findings", [])),
+            "warning_count": len(extraction_warnings),
+            "flags": consistency.get("flags", []),
+        },
     }
 
     return exam_result
@@ -1222,21 +1629,32 @@ def examine_evidence_metadata(file_path: str, case_id: str = "", evidence_id: st
 
 # ── Forensic Exporters ────────────────────────────────────────
 
+def _sanitize_for_json(exam_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Produce a strictly JSON-serializable copy of exam_data (omitting binary blobs)."""
+    serializable: Dict[str, Any] = {}
+    for k, v in exam_data.items():
+        if k == "exif" and isinstance(v, dict):
+            c = dict(v)
+            c.pop("thumbnail_bytes", None)
+            c.pop("tag_dict", None)
+            c.pop("gps_raw_tags", None)
+            serializable[k] = c
+        elif k == "thumbnail" and isinstance(v, dict):
+            c = dict(v)
+            if len(str(c.get("thumbnail_b64", ""))) > 4096:
+                c["thumbnail_b64"] = f"<omitted {len(c['thumbnail_b64'])} chars; sha256={c.get('sha256')}>"
+            serializable[k] = c
+        else:
+            serializable[k] = v
+    return serializable
+
+
 def export_metadata_to_json(exam_data: Dict[str, Any], out_path: str) -> bool:
     """Export complete forensic metadata examination results to formatted JSON."""
     try:
-        # Create a clean serializable copy
-        serializable = {}
-        for k, v in exam_data.items():
-            if k == "exif" and isinstance(v, dict):
-                c = dict(v)
-                c.pop("thumbnail_bytes", None)
-                serializable[k] = c
-            else:
-                serializable[k] = v
-
+        serializable = _sanitize_for_json(exam_data)
         with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(serializable, f, indent=2, ensure_ascii=False)
+            json.dump(serializable, f, indent=2, ensure_ascii=False, default=str)
         return True
     except Exception as e:
         logger.error(f"Failed to export metadata JSON: {e}")
@@ -1247,20 +1665,25 @@ def export_metadata_to_txt(exam_data: Dict[str, Any], out_path: str) -> bool:
     """Export forensic metadata report to clean human-readable text."""
     try:
         with open(out_path, "w", encoding="utf-8") as f:
-            f.write("=" * 80 + "\n")
+            f.write("=" * 84 + "\n")
             f.write("ANTORDRISHTI — QUESTIONED DOCUMENT FORENSIC METADATA REPORT\n")
-            f.write("=" * 80 + "\n\n")
+            f.write("=" * 84 + "\n\n")
 
-            f.write(f"Case ID:        {exam_data.get('case_id') or 'Unassigned'}\n")
-            f.write(f"Evidence ID:    {exam_data.get('evidence_id') or 'Unassigned'}\n")
-            f.write(f"File Name:      {exam_data.get('filename')}\n")
-            f.write(f"File Path:      {exam_data.get('file_path')}\n")
-            f.write(f"Detected Type:  {exam_data.get('signature', {}).get('detected_format')}\n")
-            f.write(f"Examination At: {exam_data.get('examined_at')}\n\n")
+            eng = exam_data.get("engine_info", {})
+            integ = exam_data.get("integrity", {})
+            f.write(f"Case ID:          {exam_data.get('case_id') or 'Unassigned'}\n")
+            f.write(f"Evidence ID:      {exam_data.get('evidence_id') or 'Unassigned'}\n")
+            f.write(f"File Name:        {exam_data.get('filename')}\n")
+            f.write(f"File Path:        {exam_data.get('file_path')}\n")
+            f.write(f"Detected Type:    {exam_data.get('signature', {}).get('detected_format')}\n")
+            f.write(f"Examination At:   {exam_data.get('examined_at')}\n")
+            f.write(f"Extraction Engine:{eng.get('primary_engine', 'Native Multi-Parser')}\n")
+            f.write(f"Pre-Exam SHA256:  {integ.get('pre_exam_sha256', 'Not Available')}\n")
+            f.write(f"Post-Exam SHA256: {integ.get('post_exam_sha256', 'Not Available')} (Unchanged: {integ.get('file_unchanged', True)})\n\n")
 
-            f.write("-" * 80 + "\n")
+            f.write("-" * 84 + "\n")
             f.write("FORENSIC EXAMINATION SUMMARY\n")
-            f.write("-" * 80 + "\n")
+            f.write("-" * 84 + "\n")
             summ = exam_data.get("summary", {})
             for sk, sv in summ.items():
                 if sk != "flags":
@@ -1271,43 +1694,59 @@ def export_metadata_to_txt(exam_data: Dict[str, Any], out_path: str) -> bool:
             # Section tables
             sections = [
                 ("FILESYSTEM ATTRIBUTES", exam_data.get("filesystem_rows", [])),
+                ("CAMERA & DEVICE SUMMARY", exam_data.get("camera_rows", [])),
+                ("DATE & TIME INVENTORY", exam_data.get("datetime_rows", [])),
+                ("GPS & LOCATION FORENSICS", exam_data.get("gps", {}).get("rows", [])),
                 ("EXIF METADATA", exam_data.get("exif", {}).get("rows", [])),
                 ("XMP METADATA", exam_data.get("xmp", {}).get("rows", [])),
                 ("IPTC / IIM METADATA", exam_data.get("iptc", {}).get("rows", [])),
+                ("ICC COLOR PROFILE", exam_data.get("icc", {}).get("rows", [])),
+                ("MAKERNOTES & UNKNOWN TAGS", exam_data.get("makernotes", {}).get("rows", [])),
+                ("EMBEDDED THUMBNAIL ANALYSIS", exam_data.get("thumbnail", {}).get("rows", [])),
                 ("PDF METADATA & STRUCTURE", exam_data.get("pdf", {}).get("rows", [])),
                 ("JPEG CONTAINER & QUANTIZATION", exam_data.get("jpeg", {}).get("rows", [])),
             ]
 
             for sec_name, rows in sections:
                 if rows:
-                    f.write("-" * 80 + "\n")
+                    f.write("-" * 84 + "\n")
                     f.write(f"{sec_name}\n")
-                    f.write("-" * 80 + "\n")
-                    f.write(f"{'PROPERTY':<35} | {'VALUE':<32} | {'SOURCE'}\n")
-                    f.write("-" * 80 + "\n")
+                    f.write("-" * 84 + "\n")
+                    f.write(f"{'PROPERTY':<34} | {'VALUE':<32} | {'SOURCE'}\n")
+                    f.write("-" * 84 + "\n")
                     for row in rows:
-                        prop = str(row[0])[:34]
-                        val = str(row[1])[:30].replace("\n", " ")
+                        prop = str(row[0])[:33]
+                        val = str(row[1])[:31].replace("\n", " ")
                         src = str(row[2]) if len(row) > 2 else ""
-                        f.write(f"{prop:<35} | {val:<32} | {src}\n")
+                        f.write(f"{prop:<34} | {val:<32} | {src}\n")
                     f.write("\n")
 
-            # Inconsistencies
-            incons = exam_data.get("consistency", {}).get("inconsistencies", [])
-            if incons:
-                f.write("-" * 80 + "\n")
-                f.write("METADATA INCONSISTENCIES OBSERVED\n")
-                f.write("-" * 80 + "\n")
-                for inc in incons:
-                    f.write(f"• Field: {inc.get('field')}\n")
-                    f.write(f"  Observed:   {inc.get('observed_value')}\n")
-                    f.write(f"  Comparison: {inc.get('comparison_value')}\n")
-                    f.write(f"  Source:     {inc.get('source')}\n")
-                    f.write(f"  Reason:     {inc.get('reason')}\n\n")
+            # Structured Findings
+            findings = exam_data.get("findings", [])
+            if findings:
+                f.write("-" * 84 + "\n")
+                f.write("STRUCTURED FORENSIC METADATA FINDINGS\n")
+                f.write("-" * 84 + "\n")
+                for fd in findings:
+                    f.write(f"[{fd.get('finding_id')}] ({fd.get('severity')} / {fd.get('category')}) {fd.get('field')}\n")
+                    f.write(f"  Observed:       {fd.get('observed_value')}\n")
+                    f.write(f"  Comparison:     {fd.get('comparison_value')}\n")
+                    f.write(f"  Interpretation: {fd.get('explanation')}\n")
+                    f.write(f"  Limitation:     {fd.get('limitation')}\n\n")
 
-            f.write("=" * 80 + "\n")
+            # Warnings
+            warns = exam_data.get("extraction_warnings", [])
+            if warns:
+                f.write("-" * 84 + "\n")
+                f.write("EXTRACTION WARNINGS\n")
+                f.write("-" * 84 + "\n")
+                for w in warns:
+                    f.write(f"  * {w}\n")
+                f.write("\n")
+
+            f.write("=" * 84 + "\n")
             f.write("END OF FORENSIC METADATA REPORT\n")
-            f.write("=" * 80 + "\n")
+            f.write("=" * 84 + "\n")
         return True
     except Exception as e:
         logger.error(f"Failed to export metadata TXT: {e}")

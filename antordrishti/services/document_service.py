@@ -34,7 +34,15 @@ def load_document(file_path: str) -> Optional[DocumentModel]:
         return None
 
     try:
-        from services.file_service import get_file_info
+        from services.file_service import get_file_info, validate_file_signature
+        sig_ok, sig_reason = validate_file_signature(file_path)
+        if not sig_ok and ("Executable" in sig_reason or "Empty" in sig_reason):
+            logger.warning(f"Rejected unsafe or empty document intake '{file_path}': {sig_reason}")
+            return None
+
+        if not (is_supported_image(file_path) or is_supported_pdf(file_path)):
+            return None
+
         info = get_file_info(file_path)
 
         doc = DocumentModel(
@@ -46,8 +54,12 @@ def load_document(file_path: str) -> Optional[DocumentModel]:
             last_modified=info.get("last_modified", ""),
         )
 
-        # Calculate integrity hashes automatically from original evidence bytes
-        sha256, md5 = calculate_hashes(file_path)
+        # Single-pass integrity hash via ApplicationState file cache
+        try:
+            from services.app_state import get_app_state
+            sha256, md5 = get_app_state().get_cached_hashes(file_path)
+        except Exception:
+            sha256, md5 = calculate_hashes(file_path)
         doc.sha256 = sha256
         doc.md5 = md5
         doc.integrity_status = "INTEGRITY VERIFIED" if sha256 else "Error"
@@ -55,7 +67,7 @@ def load_document(file_path: str) -> Optional[DocumentModel]:
         # Forensic Metadata Examination on original evidence
         try:
             from services.forensic_metadata_service import examine_evidence_metadata
-            exam_data = examine_evidence_metadata(file_path)
+            exam_data = examine_evidence_metadata(file_path, expected_sha256=doc.sha256)
             doc.metadata_record = exam_data
             doc.detected_format = exam_data.get("signature", {}).get("detected_format", "")
             doc.format_consistent = exam_data.get("signature", {}).get("is_consistent", True)
@@ -85,6 +97,7 @@ def _populate_image_info(doc: DocumentModel) -> bool:
     """Fill image-specific metadata including EXIF tags."""
     try:
         from PIL import Image, ExifTags
+        Image.MAX_IMAGE_PIXELS = 120_000_000
         with Image.open(doc.file_path) as img:
             doc.width, doc.height = img.size
             doc.resolution = f"{doc.width} × {doc.height} px"
@@ -141,6 +154,7 @@ def _populate_pdf_info(doc: DocumentModel) -> bool:
     if fitz is None:
         logger.error("PyMuPDF (fitz) is not available.")
         return False
+    pdf = None
     try:
         pdf = fitz.open(doc.file_path)
         doc.page_count = len(pdf)
@@ -165,11 +179,16 @@ def _populate_pdf_info(doc: DocumentModel) -> bool:
             doc.height = int(rect.height)
             doc.resolution = f"{doc.width} × {doc.height} pt"
             doc.color_space = "RGB (Rendered)"
-        pdf.close()
         return True
     except Exception as e:
         logger.error(f"PyMuPDF failed to open PDF '{doc.file_path}': {e}")
         return False
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
 
 
 def render_page_image(file_path: str, page_num: int = 0,
@@ -179,7 +198,7 @@ def render_page_image(file_path: str, page_num: int = 0,
         return None
 
     if is_supported_image(file_path):
-        return _render_image(file_path)
+        return _render_image(file_path, page_num=page_num)
     elif is_supported_pdf(file_path):
         return _render_pdf_page(file_path, page_num, zoom)
     return None
@@ -194,10 +213,10 @@ def render_thumbnail(file_path: str, page_num: int = 0,
     if is_supported_pdf(file_path):
         if fitz is None:
             return None
+        pdf = None
         try:
             pdf = fitz.open(file_path)
             if page_num < 0 or page_num >= len(pdf):
-                pdf.close()
                 return None
             page = pdf[page_num]
             rect = page.rect
@@ -205,24 +224,38 @@ def render_thumbnail(file_path: str, page_num: int = 0,
             mat = fitz.Matrix(scale, scale)
             pix = page.get_pixmap(matrix=mat, alpha=False)
             img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
-            result = img.copy()
-            pdf.close()
-            return result
+            return img.copy()
         except Exception:
             return None
+        finally:
+            if pdf is not None:
+                try:
+                    pdf.close()
+                except Exception:
+                    pass
     elif is_supported_image(file_path):
-        img = _render_image(file_path)
+        img = _render_image(file_path, page_num=page_num)
         if img:
             return img.scaledToWidth(thumb_width)
     return None
 
 
-def _render_image(file_path: str) -> Optional[QImage]:
-    """Load an image file as QImage."""
+def _render_image(file_path: str, page_num: int = 0) -> Optional[QImage]:
+    """Load an image file (including multi-frame TIFF/GIF) as QImage."""
     try:
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = 120_000_000
+        if page_num > 0:
+            with Image.open(file_path) as pil_img:
+                n_frames = getattr(pil_img, "n_frames", 1)
+                if 0 <= page_num < n_frames:
+                    pil_img.seek(page_num)
+                pil_img = pil_img.convert("RGBA")
+                data = pil_img.tobytes("raw", "RGBA")
+                return QImage(data, pil_img.size[0], pil_img.size[1], QImage.Format_RGBA8888).copy()
+
         img = QImage(file_path)
         if img.isNull():
-            from PIL import Image
             with Image.open(file_path) as pil_img:
                 pil_img = pil_img.convert("RGBA")
                 data = pil_img.tobytes("raw", "RGBA")
@@ -238,10 +271,10 @@ def _render_pdf_page(file_path: str, page_num: int = 0,
     """Render a PDF page to QImage via PyMuPDF."""
     if fitz is None:
         return None
+    pdf = None
     try:
         pdf = fitz.open(file_path)
         if page_num < 0 or page_num >= len(pdf):
-            pdf.close()
             return None
         page = pdf[page_num]
         scale = max(1.0, zoom * 2.0)
@@ -251,12 +284,16 @@ def _render_pdf_page(file_path: str, page_num: int = 0,
             pix.samples, pix.width, pix.height,
             pix.stride, QImage.Format_RGB888
         )
-        result = img.copy()
-        pdf.close()
-        return result
+        return img.copy()
     except Exception as e:
         logger.error(f"Failed to render PDF page {page_num} of '{file_path}': {e}")
         return None
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
 
 
 def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
@@ -292,15 +329,17 @@ def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
         "native_text": "",
         "word_boxes": [],
         "image_boxes": [],
+        "page_width": 595.0,
+        "page_height": 842.0,
     }
 
     if not is_supported_pdf(file_path) or fitz is None:
         return default_res
 
+    pdf = None
     try:
         pdf = fitz.open(file_path)
         if page_num < 0 or page_num >= len(pdf):
-            pdf.close()
             return default_res
 
         page = pdf[page_num]
@@ -351,8 +390,6 @@ def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
         except Exception:
             pass
 
-        pdf.close()
-
         # 3. Canonical Decision Classification Logic
         has_ocr_layer = False
 
@@ -390,11 +427,19 @@ def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
             "native_text": clean_text,
             "word_boxes": word_boxes,
             "image_boxes": image_boxes,
+            "page_width": float(rect.width),
+            "page_height": float(rect.height),
         }
 
     except Exception as e:
         logger.warning(f"PDF page classification error on page {page_num}: {e}")
         return default_res
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
 
 
 def render_pdf_page_bgr(file_path: str, page_num: int = 0, dpi: int = 300) -> Optional[np.ndarray]:
@@ -405,11 +450,11 @@ def render_pdf_page_bgr(file_path: str, page_num: int = 0, dpi: int = 300) -> Op
     if fitz is None or not os.path.exists(file_path):
         return None
 
+    pdf = None
     try:
         import cv2
         pdf = fitz.open(file_path)
         if page_num < 0 or page_num >= len(pdf):
-            pdf.close()
             return None
 
         page = pdf[page_num]
@@ -421,10 +466,15 @@ def render_pdf_page_bgr(file_path: str, page_num: int = 0, dpi: int = 300) -> Op
         arr = arr.reshape(pix.height, pix.width, 3)
         bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
 
-        pdf.close()
         return bgr
 
     except Exception as e:
         logger.error(f"Failed to render PDF page {page_num} at {dpi} DPI: {e}")
         return None
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
 

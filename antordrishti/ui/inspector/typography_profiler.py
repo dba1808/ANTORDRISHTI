@@ -64,9 +64,9 @@ class TypographyProfiler(QWidget):
             self._prop_rows[key] = row
             self._section.add_widget(row)
 
-        # Actions
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(Spacing.SM)
+        # Actions (stacked so narrow inspector widths never overflow horizontally)
+        btn_layout = QVBoxLayout()
+        btn_layout.setSpacing(Spacing.XS)
         btn_layout.addWidget(ActionButton("Compare Text Regions"))
         btn_layout.addWidget(ActionButton("Highlight Differences"))
         self._section.add_layout(btn_layout)

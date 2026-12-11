@@ -30,37 +30,37 @@ class MainToolbar(QToolBar):
         self.setMovable(False)
         self.setIconSize(QSize(16, 16))
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # type: ignore[arg-type]
-        self.setFixedHeight(44)
+        self.setFixedHeight(42)
         self.setStyleSheet("""
             QToolBar {
                 background-color: #FFFFFF;
-                border-bottom: 1px solid #D5DCE5;
-                padding: 4px 14px;
+                border-bottom: 1px solid #DFE6EB;
+                padding: 3px 12px;
                 spacing: 4px;
             }
             QToolButton {
                 background: transparent;
                 border: 1px solid transparent;
-                border-radius: 5px;
-                padding: 5px 12px;
-                font-size: 13px;
-                font-weight: 500;
-                color: #202B3C;
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-size: 12px;
+                font-weight: 600;
+                color: #17212D;
             }
             QToolButton:hover {
-                background-color: #F5F7FA;
-                border: 1px solid #D5DCE5;
-                color: #202B3C;
+                background-color: #F3F6F8;
+                border: 1px solid #DFE6EB;
+                color: #17212D;
             }
             QToolButton:pressed {
-                background-color: #F8F3E9;
-                border: 1px solid #A77B35;
-                color: #202B3C;
+                background-color: #E8F5F4;
+                border: 1px solid #229D91;
+                color: #1B7E74;
             }
             QToolBar::separator {
                 width: 1px;
-                background-color: #E5E9EF;
-                margin: 7px 8px;
+                background-color: #DFE6EB;
+                margin: 6px 6px;
             }
         """)
 
@@ -94,7 +94,7 @@ class MainToolbar(QToolBar):
                 self.addSeparator()
             else:
                 text, icon_name, signal, tooltip, is_primary = item
-                icon_color = "#A77B35" if is_primary else "#475569"
+                icon_color = "#229D91" if is_primary else "#17212D"
                 action = QAction(get_icon(icon_name, icon_color, 16), text, self)
                 action.setToolTip(tooltip)
                 action.triggered.connect(lambda _, s=signal: s.emit())

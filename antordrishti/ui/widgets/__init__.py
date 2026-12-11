@@ -14,6 +14,15 @@ from ui.widgets.common import (
     EngineNotConnectedWidget,
 )
 
+from ui.widgets.forensic_widgets import (
+    PropertyRow,
+    PropertyInspectorSection,
+    EvidenceHeader,
+    FindingIndicator,
+    ForensicFindingCard,
+    XmpNamespaceSection,
+)
+
 __all__ = [
     "CollapsibleSection",
     "StatusIndicator",
@@ -24,4 +33,10 @@ __all__ = [
     "ActionButton",
     "EmptyStateWidget",
     "EngineNotConnectedWidget",
+    "PropertyRow",
+    "PropertyInspectorSection",
+    "EvidenceHeader",
+    "FindingIndicator",
+    "ForensicFindingCard",
+    "XmpNamespaceSection",
 ]

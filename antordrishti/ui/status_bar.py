@@ -18,9 +18,9 @@ class ForensicStatusBar(QStatusBar):
         self.setSizeGripEnabled(True)
         self.setStyleSheet("""
             QStatusBar {
-                background-color: #F8FAFC;
-                border-top: 1px solid #CBD5E1;
-                min-height: 32px;
+                background-color: #F3F6F8;
+                border-top: 1px solid #DFE6EB;
+                min-height: 28px;
                 padding: 0px 8px;
             }
         """)
@@ -97,23 +97,26 @@ class ForensicStatusBar(QStatusBar):
         self._zoom_label.setText(f"Zoom: {zoom_percent}%")
 
     def set_integrity(self, status: str):
-        self._integrity_label.setText(f"Integrity: {status}")
-        color = {
-            "Verified": Colors.SUCCESS,
-            "Pending": Colors.TEXT_TERTIARY,
-            "Not Verified": Colors.WARNING,
-            "Invalid": Colors.ERROR,
-        }.get(status, Colors.TEXT_TERTIARY)
+        self._integrity_label.setText(f"Integrity: {status}" if status else "Integrity: —")
+        norm = (status or "").strip().upper()
+        if norm in ("VERIFIED", "INTEGRITY VERIFIED"):
+            color = Colors.SUCCESS
+        elif norm in ("NOT VERIFIED", "PENDING", ""):
+            color = Colors.TEXT_TERTIARY
+        elif "CHANGED" in norm or "INVALID" in norm or "MISMATCH" in norm or "ERROR" in norm:
+            color = Colors.ERROR
+        else:
+            color = Colors.WARNING
         self._integrity_label.setStyleSheet(
             f"font-size: 12px; color: {color}; font-weight: 600; padding: 0px 4px;"
         )
 
     def _make_label(self, text: str) -> QLabel:
         label = QLabel(text)
-        label.setStyleSheet("font-size: 12px; color: #475569; font-weight: 500;")
+        label.setStyleSheet("font-size: 11px; color: #17212D; font-weight: 500;")
         return label
 
     def _make_separator(self) -> QLabel:
         sep = QLabel("|")
-        sep.setStyleSheet("color: #E2E8F0; font-size: 12px; padding: 0 6px;")
+        sep.setStyleSheet("color: #DFE6EB; font-size: 11px; padding: 0 6px;")
         return sep

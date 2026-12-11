@@ -3,8 +3,9 @@ Antordrishti — Shared Application State
 Central current case/evidence/document context for all workspaces.
 """
 
+import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Dict, Tuple
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
@@ -21,6 +22,8 @@ class CurrentDocumentContext:
     evidence: Optional[EvidenceModel] = None
     document: Optional[DocumentModel] = None
     current_page: int = 1
+    generation: int = 0
+    workspace_kind: str = ""
 
     @property
     def has_document(self) -> bool:
@@ -28,7 +31,7 @@ class CurrentDocumentContext:
 
 
 class ApplicationState(QObject):
-    """QObject-backed singleton state manager with update signals."""
+    """QObject-backed authoritative singleton state manager with update signals."""
 
     context_changed = pyqtSignal(object)
     document_cleared = pyqtSignal()
@@ -36,35 +39,123 @@ class ApplicationState(QObject):
 
     def __init__(self):
         super().__init__()
-        self._context = CurrentDocumentContext()
+        self._generation = 0
+        self._context = CurrentDocumentContext(generation=0)
+        self._workspace_contexts: Dict[str, CurrentDocumentContext] = {}
+        self._hash_cache: Dict[Tuple[str, int, int], Tuple[str, str]] = {}
 
     @property
     def context(self) -> CurrentDocumentContext:
         return self._context
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    @staticmethod
+    def _detect_workspace_kind(document: Optional[DocumentModel]) -> str:
+        if not document:
+            return ""
+        ftype = (getattr(document, "file_type", "") or "").upper()
+        fpath = (getattr(document, "file_path", "") or "").lower()
+        if ftype == "PDF" or fpath.endswith(".pdf"):
+            return "pdf"
+        return "image"
+
+    def get_cached_hashes(self, file_path: str, force_rehash: bool = False) -> Tuple[str, str]:
+        """Compute or return SHA-256 and MD5 digests keyed by canonical path, size, and mtime_ns."""
+        if not file_path or not os.path.isfile(file_path):
+            return "", ""
+        norm_p = os.path.normcase(os.path.abspath(file_path))
+        try:
+            st = os.stat(norm_p)
+            key = (norm_p, int(st.st_size), int(st.st_mtime_ns))
+        except OSError:
+            return "", ""
+
+        if not force_rehash and key in self._hash_cache:
+            cached = self._hash_cache[key]
+            if cached[0]:
+                return cached
+
+        from services.hash_service import calculate_hashes
+        sha256, md5 = calculate_hashes(file_path)
+        if sha256:
+            # Prune older cached entries for the same path
+            stale = [k for k in self._hash_cache if k[0] == norm_p and k != key]
+            for k in stale:
+                self._hash_cache.pop(k, None)
+            self._hash_cache[key] = (sha256, md5)
+        return sha256, md5
+
+    def invalidate_hash_cache(self, file_path: str = "") -> None:
+        if not file_path:
+            self._hash_cache.clear()
+            return
+        norm_p = os.path.normcase(os.path.abspath(file_path))
+        for k in [k for k in self._hash_cache if k[0] == norm_p]:
+            self._hash_cache.pop(k, None)
+
+    def get_workspace_context(self, kind: str) -> Optional[CurrentDocumentContext]:
+        """Return retained context for 'image' or 'pdf' workspace without altering active context."""
+        ctx = self._workspace_contexts.get(kind)
+        if ctx and self._context.case and ctx.case and ctx.case.case_id != self._context.case.case_id:
+            return None
+        return ctx
 
     def set_current_context(
         self,
         case: Optional[CaseModel],
         evidence: Optional[EvidenceModel],
         document: Optional[DocumentModel],
+        current_page: int = 1,
     ) -> None:
-        self._context = CurrentDocumentContext(case, evidence, document, 1)
+        self._generation += 1
+        kind = self._detect_workspace_kind(document)
+        self._context = CurrentDocumentContext(
+            case=case,
+            evidence=evidence,
+            document=document,
+            current_page=max(1, int(current_page or 1)),
+            generation=self._generation,
+            workspace_kind=kind,
+        )
+        if kind and document:
+            self._workspace_contexts[kind] = self._context
         self.context_changed.emit(self._context)
 
     def set_case(self, case: Optional[CaseModel], keep_evidence: bool = False) -> None:
+        self._generation += 1
         evidence = self._context.evidence if keep_evidence else None
         document = self._context.document if keep_evidence else None
-        self._context = CurrentDocumentContext(case=case, evidence=evidence, document=document, current_page=1)
+        if not keep_evidence:
+            self._workspace_contexts.clear()
+        kind = self._detect_workspace_kind(document)
+        self._context = CurrentDocumentContext(
+            case=case,
+            evidence=evidence,
+            document=document,
+            current_page=self._context.current_page if keep_evidence else 1,
+            generation=self._generation,
+            workspace_kind=kind,
+        )
         self.context_changed.emit(self._context)
 
     def set_current_page(self, page_number: int) -> None:
         if self._context.current_page != page_number:
             self._context.current_page = page_number
+            if self._context.workspace_kind and self._context.workspace_kind in self._workspace_contexts:
+                self._workspace_contexts[self._context.workspace_kind].current_page = page_number
             self.page_changed.emit(page_number)
 
-    def clear_document(self, keep_case: bool = True) -> None:
+    def clear_document(self, keep_case: bool = True, workspace_kind: str = "") -> None:
+        self._generation += 1
         case = self._context.case if keep_case else None
-        self._context = CurrentDocumentContext(case=case, current_page=1)
+        if workspace_kind:
+            self._workspace_contexts.pop(workspace_kind, None)
+        else:
+            self._workspace_contexts.clear()
+        self._context = CurrentDocumentContext(case=case, current_page=1, generation=self._generation)
         self.document_cleared.emit()
         self.context_changed.emit(self._context)
 

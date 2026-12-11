@@ -5,6 +5,7 @@ for each language, manages fallback, and provides a unified interface.
 """
 
 import logging
+import threading
 from typing import Dict, List, Optional, Any, Type
 
 import numpy as np
@@ -57,50 +58,64 @@ class OCRManager:
     def __init__(self):
         self._engines: List[OCREngineBase] = []
         self._initialized = False
+        self._init_lock = threading.RLock()
+
+    def reset(self) -> None:
+        """Reset registered engines cleanly before re-discovery."""
+        with self._init_lock:
+            self._engines.clear()
+            self._initialized = False
 
     def initialize(self) -> None:
-        """Discover and register available OCR engines."""
-        if self._initialized:
-            return
-        self._initialized = True
+        """Discover and register available OCR engines cleanly without duplicates."""
+        with self._init_lock:
+            if self._initialized:
+                return
+            self._engines.clear()
+            self._initialized = True
 
-        # Register IndicOCR (when installed and weights are present)
-        try:
-            from engines.indic_ocr_engine import IndicOCREngine
-            indic = IndicOCREngine()
-            if indic.is_available():
-                self._engines.append(indic)
-                logger.info(f"Registered: {indic.get_status_message()}")
-            else:
-                logger.info("IndicOCR not ready (weights not downloaded)")
-        except Exception as e:
-            logger.debug(f"IndicOCR registration notice: {e}")
+            # Register IndicOCR (when installed and weights verified)
+            try:
+                from engines.indic_ocr_engine import IndicOCREngine
+                indic = IndicOCREngine()
+                if indic.is_available():
+                    self._engines.append(indic)
+                    logger.info(f"Registered: {indic.get_status_message()}")
+                else:
+                    logger.info(f"IndicOCR not registered: {indic.get_status_message()}")
+            except Exception as e:
+                logger.warning(f"IndicOCR registration notice: {e}")
 
-        # Register Tesseract (always try)
-        try:
-            tess = TesseractEngine()
-            if tess.is_available():
-                self._engines.append(tess)
-                logger.info(f"Registered: {tess.get_status_message()}")
-            else:
-                logger.warning("Tesseract OCR not available")
-        except Exception as e:
-            logger.error(f"Failed to initialize Tesseract: {e}")
+            # Register Tesseract (always try)
+            try:
+                tess = TesseractEngine()
+                if tess.is_available():
+                    self._engines.append(tess)
+                    logger.info(f"Registered: {tess.get_status_message()}")
+                else:
+                    logger.warning("Tesseract OCR not available")
+            except Exception as e:
+                logger.error(f"Failed to initialize Tesseract: {e}")
 
-        # Register PaddleOCR when the optional package is present. The heavy
-        # model itself is still initialized lazily by the engine.
-        try:
-            paddle = PaddleOCREngine()
-            if paddle.is_available():
-                self._engines.append(paddle)
-                logger.info(f"Registered: {paddle.get_status_message()}")
-            else:
-                logger.warning("PaddleOCR package not available")
-        except Exception as e:
-            logger.error(f"Failed to initialize PaddleOCR: {e}")
+            # Register PaddleOCR ONLY if its runtime is verified operational via ModelManager
+            try:
+                from services.model_manager import get_model_manager
+                paddle_rec = next(
+                    (m for m in get_model_manager().get_models() if m.model_id == "paddleocr_multilingual"),
+                    None,
+                )
+                if paddle_rec and paddle_rec.is_offline_ready:
+                    paddle = PaddleOCREngine()
+                    if paddle.is_available():
+                        self._engines.append(paddle)
+                        logger.info(f"Registered: {paddle.get_status_message()}")
+                else:
+                    logger.info("PaddleOCR skipped (runtime incompatible / offline Indian weights absent)")
+            except Exception as e:
+                logger.debug(f"PaddleOCR registration skipped: {e}")
 
-        if not self._engines:
-            logger.warning("No OCR engines available")
+            if not self._engines:
+                logger.warning("No OCR engines available")
 
     def register_engine(self, engine: OCREngineBase) -> None:
         """Register an additional OCR engine."""
@@ -228,14 +243,16 @@ class OCRManager:
                 if engine.supports_language(language_name):
                     indic = engine
             elif isinstance(engine, TesseractEngine):
-                if tess_code and engine.supports_language(tess_code):
+                if not language_name:
+                    tesseract = engine
+                elif tess_code and engine.supports_language(tess_code):
                     tesseract = engine
                 elif fallback_code and engine.supports_language(fallback_code):
                     tesseract = engine
             elif isinstance(engine, PaddleOCREngine):
                 if engine.verify_language_support(language_name):
                     paddle = engine
-                    
+
         # If no explicit engine found for language, try to get primary engine
         if not tesseract and not paddle and not indic:
             primary = self.get_primary_engine()
@@ -246,8 +263,9 @@ class OCRManager:
                     paddle = primary
                 elif primary.name() == "IndicOCR":
                     indic = primary
-                    
+
         fallback_chain: List[str] = []
+        error_details: List[str] = []
         if indic:
             try:
                 res = indic.recognize(image, lang_code=language_name, config=config)
@@ -255,17 +273,25 @@ class OCRManager:
                     res["engine_role"] = "primary"
                     results.append(res)
                 else:
-                    fallback_chain.append("IndicOCR (empty output)")
+                    reason = res.get("error") or "empty output"
+                    fallback_chain.append(f"IndicOCR ({reason})")
+                    if res and res.get("error"):
+                        error_details.append(res["error"])
             except Exception as e:
                 logger.error(f"IndicOCR dual-run error: {e}")
                 fallback_chain.append(f"IndicOCR (error: {e})")
+                error_details.append(str(e))
         else:
-            fallback_chain.append("IndicOCR (not installed / weights missing)")
+            fallback_chain.append("IndicOCR (not installed / unavailable)")
 
         if tesseract:
-            lang = tess_code or fallback_code or ""
+            lang = tess_code or fallback_code or ("eng" if not language_name else "")
             try:
-                res = tesseract.recognize(image, lang_code=lang, config=config)
+                if lang:
+                    res = tesseract.recognize(image, lang_code=lang, config=config)
+                else:
+                    broad_langs = [c for c in ["eng", "hin", "ben", "tam", "tel", "kan", "mal", "guj", "pan", "ori"] if c in tesseract._installed_langs]
+                    res = tesseract.recognize_multi_lang(image, broad_langs[:5]) if broad_langs else tesseract.recognize(image, lang_code="eng", config=config)
                 if res and res.get("text"):
                     if fallback_chain:
                         res["fallback_chain"] = list(fallback_chain)
@@ -273,10 +299,13 @@ class OCRManager:
                     else:
                         res["engine_role"] = "consensus"
                     results.append(res)
+                elif res and res.get("error"):
+                    error_details.append(f"Tesseract: {res['error']}")
             except Exception as e:
                 logger.error(f"Tesseract recognize error: {e}")
                 fallback_chain.append(f"Tesseract (error: {e})")
-                
+                error_details.append(str(e))
+
         if paddle and not results:
             try:
                 res = paddle.recognize(image, lang_code=language_name, config=config)
@@ -286,17 +315,18 @@ class OCRManager:
                     results.append(res)
             except Exception as e:
                 logger.error(f"PaddleOCR recognize error: {e}")
-                
+
         if not results:
-            # Return empty result with primary engine name for UI fallback
+            # Return empty result with honest fallback chain and real failure reason
             return [{
                 "text": "",
                 "confidence": 0.0,
                 "word_confidences": [],
+                "word_regions": [],
                 "engine": self.get_primary_engine().name() if self.get_primary_engine() else "None",
                 "lang_code": language_name,
                 "fallback_chain": list(fallback_chain),
-                "error": "No text detected by any engine.",
+                "error": "; ".join(error_details) if error_details else "No text detected by any engine.",
             }]
             
         return results
@@ -379,17 +409,22 @@ class OCRManager:
             "Ol Chiki":     ["sat"],
         }
 
-        if script_hint and script_hint in script_to_codes:
-            codes = script_to_codes[script_hint]
-            if isinstance(engine, TesseractEngine):
-                return engine.recognize_multi_lang(image, codes)
+        tess_engine = next((e for e in self._engines if isinstance(e, TesseractEngine)), None)
 
-        # No hint — run a broad pass to gather script evidence
-        if isinstance(engine, TesseractEngine):
-            # Try to run with some major script representatives to grab characters
-            broad_langs = [c for c in ["hin", "ben", "tam", "tel", "kan", "mal", "guj", "pan", "ori", "eng"] if c in engine._installed_langs]
+        if script_hint and script_hint in script_to_codes and tess_engine is not None:
+            codes = script_to_codes[script_hint]
+            res = tess_engine.recognize_multi_lang(image, codes)
+            if res and res.get("text", "").strip():
+                return res
+
+        # Prefer fast representative Tesseract broad pass before heavyweight VLM inference
+        if tess_engine is not None:
+            broad_langs = [c for c in ["hin", "ben", "tam", "tel", "kan", "mal", "guj", "pan", "ori", "eng"] if c in tess_engine._installed_langs]
             if broad_langs:
-                return engine.recognize_multi_lang(image, broad_langs)
+                res = tess_engine.recognize_multi_lang(image, broad_langs[:6])
+                if res and res.get("text", "").strip():
+                    return res
+
         return engine.recognize(image, lang_code="", config=None)
 
     def get_status_summary(self) -> str:

@@ -28,6 +28,7 @@ from ui.toolbar import MainToolbar
 from ui.status_bar import ForensicStatusBar
 from ui.navigation.navigation_panel import NavigationPanel
 from ui.inspector.inspector_panel import InspectorPanel
+from ui.widgets.app_header import ApplicationHeader
 
 # Pages
 from ui.pages.dashboard import DashboardPage
@@ -110,24 +111,34 @@ class MainWindow(QMainWindow):
         self._status_bar = ForensicStatusBar(self)
         self.setStatusBar(self._status_bar)
 
-        # ── Central area: nav | workspace | inspector ────────
+        # ── Central area: header | main_splitter ────────
         central = QWidget()
-        central_layout = QHBoxLayout(central)
+        central_layout = QVBoxLayout(central)
         central_layout.setContentsMargins(0, 0, 0, 0)
         central_layout.setSpacing(0)
 
+        # Unified Application Header (Top Dark Graphite Bar)
+        self._app_header = ApplicationHeader(self)
+        self._app_header.change_document_requested.connect(self._on_open_document)
+        self._app_header.close_document_requested.connect(self._on_close_document)
+        self._app_header.case_info_requested.connect(self._on_case_info)
+        self._app_header.open_image_requested.connect(self._on_import_image)
+        self._app_header.open_pdf_requested.connect(self._on_import_pdf)
+        self._app_header.toggle_inspector_requested.connect(self._toggle_inspector)
+        central_layout.addWidget(self._app_header)
+
         # Main splitter (with visible, draggable handles)
         self._main_splitter = QSplitter(Qt.Horizontal)
-        self._main_splitter.setHandleWidth(6)
-        self._main_splitter.setChildrenCollapsible(False)
+        self._main_splitter.setHandleWidth(5)
+        self._main_splitter.setChildrenCollapsible(True)
         self._main_splitter.setStyleSheet("""
             QSplitter::handle:horizontal {
-                background-color: #F1F5F9;
-                border-left: 1px solid #CBD5E1;
-                border-right: 1px solid #CBD5E1;
+                background-color: #E8EEF3;
+                border-left: 1px solid #DCE3E8;
+                border-right: 1px solid #DCE3E8;
             }
             QSplitter::handle:horizontal:hover {
-                background-color: #C18A32;
+                background-color: #229D91;
             }
         """)
 
@@ -141,9 +152,6 @@ class MainWindow(QMainWindow):
         workspace_layout.setContentsMargins(0, 0, 0, 0)
         workspace_layout.setSpacing(0)
 
-        self._current_doc_bar = self._build_current_document_bar()
-        workspace_layout.addWidget(self._current_doc_bar)
-
         self._tab_widget = QTabWidget()
         self._tab_widget.setTabsClosable(True)
         self._tab_widget.setMovable(True)
@@ -156,26 +164,26 @@ class MainWindow(QMainWindow):
                 background-color: {Colors.BACKGROUND};
             }}
             QTabBar::tab {{
-                background-color: #F1F5F9;
-                border: 1px solid #CBD5E1;
+                background-color: #FFFFFF;
+                border: 1px solid #DCE3E8;
                 border-bottom: none;
-                padding: 8px 20px;
+                padding: 7px 18px;
                 margin-right: 3px;
-                font-size: 13px;
+                font-size: 12px;
                 color: {Colors.TEXT_SECONDARY};
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-                min-width: 95px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                min-width: 90px;
                 max-width: 240px;
             }}
             QTabBar::tab:selected {{
-                background-color: #FFFFFF;
+                background-color: #F3F6F8;
                 color: {Colors.TEXT_PRIMARY};
                 font-weight: 600;
-                border-bottom: 3px solid #C18A32;
+                border-bottom: 2.5px solid #229D91;
             }}
             QTabBar::tab:hover:!selected {{
-                background-color: #E2E8F0;
+                background-color: #F8FAFC;
                 color: {Colors.TEXT_PRIMARY};
             }}
             QTabBar::close-button {{
@@ -185,7 +193,7 @@ class MainWindow(QMainWindow):
                 margin-left: 4px;
             }}
             QTabBar::close-button:hover {{
-                background-color: #FEE2E2;
+                background-color: #FEF2F2;
                 border-radius: 3px;
             }}
         """)
@@ -210,13 +218,14 @@ class MainWindow(QMainWindow):
 
         # Inspector panel
         self._inspector = InspectorPanel()
+        self._inspector.collapse_requested.connect(self._toggle_inspector)
         self._main_splitter.addWidget(self._inspector)
 
-        # Splitter proportions
-        self._main_splitter.setStretchFactor(0, 0)  # nav fixed
-        self._main_splitter.setStretchFactor(1, 1)  # workspace stretches
-        self._main_splitter.setStretchFactor(2, 0)  # inspector fixed
-        self._main_splitter.setSizes([Sizes.NAV_WIDTH, 1100, 330])
+        # Splitter proportions (~22% nav, ~53% workspace, ~25% inspector)
+        self._main_splitter.setStretchFactor(0, 22)
+        self._main_splitter.setStretchFactor(1, 53)
+        self._main_splitter.setStretchFactor(2, 25)
+        self._main_splitter.setSizes([Sizes.NAV_WIDTH, 920, 420])
 
         central_layout.addWidget(self._main_splitter)
         self.setCentralWidget(central)
@@ -324,7 +333,7 @@ class MainWindow(QMainWindow):
         # Dashboard signals
         dashboard = self._workspace.widget(self._pages[NavPage.DASHBOARD.value])
         dashboard.new_case_clicked.connect(self._on_new_case)
-        dashboard.open_case_clicked.connect(self._on_new_case)
+        dashboard.open_case_clicked.connect(self._on_open_case_history)
         dashboard.import_document_clicked.connect(self._on_open_document)
         dashboard.open_image_clicked.connect(self._on_import_image)
         dashboard.open_pdf_clicked.connect(self._on_import_pdf)
@@ -348,6 +357,13 @@ class MainWindow(QMainWindow):
         doc_page.document_viewer.open_pdf_requested.connect(self._on_import_pdf)
         doc_page.save_processed_requested.connect(self._on_save_processed)
 
+        # Synchronize HistogramPage processed-buffer provider
+        hist_idx = self._pages.get(NavPage.HISTOGRAM.value)
+        if hist_idx is not None:
+            hist_page = self._workspace.widget(hist_idx)
+            if hasattr(hist_page, "set_external_buffer_provider"):
+                hist_page.set_external_buffer_provider(self._get_active_processed_bgr)
+
         # Hash panel
         self._inspector.hash_panel.calculate_requested.connect(
             self._on_calculate_hash
@@ -361,158 +377,6 @@ class MainWindow(QMainWindow):
             ocr_page.document_import_requested.connect(self._load_document)
 
         self._app_state.context_changed.connect(self._on_context_changed)
-
-    def _build_current_document_bar(self) -> QFrame:
-        """Create the visible active evidence/document indicator."""
-        bar = QFrame()
-        bar.setFixedHeight(62)
-        bar.setStyleSheet("""
-            QFrame {
-                background-color: #FFFFFF;
-                border-bottom: 1px solid #E2E8F0;
-            }
-        """)
-
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(18, 8, 18, 8)
-        layout.setSpacing(14)
-
-        # Left Info Stack
-        info_col = QVBoxLayout()
-        info_col.setContentsMargins(0, 0, 0, 0)
-        info_col.setSpacing(3)
-
-        # Kicker row
-        kicker_row = QHBoxLayout()
-        kicker_row.setSpacing(8)
-        self._context_kicker = QLabel("CURRENT EVIDENCE")
-        self._context_kicker.setStyleSheet("font-size: 10px; font-weight: 800; color: #94A3B8; letter-spacing: 0.8px;")
-        kicker_row.addWidget(self._context_kicker)
-        self._evidence_id_badge = QLabel("")
-        self._evidence_id_badge.setStyleSheet("""
-            font-size: 11px; font-weight: 700; color: #78350F;
-            background-color: #FFF8E9; border: 1px solid #C18A32;
-            border-radius: 4px; padding: 2px 8px;
-        """)
-        self._evidence_id_badge.setVisible(False)
-        kicker_row.addWidget(self._evidence_id_badge)
-        kicker_row.addStretch()
-        info_col.addLayout(kicker_row)
-
-        # Main row: Filename + Details + Integrity
-        main_row = QHBoxLayout()
-        main_row.setSpacing(10)
-
-        self._context_main = QLabel("No document loaded")
-        self._context_main.setStyleSheet("font-size: 14px; font-weight: 700; color: #0F172A;")
-        main_row.addWidget(self._context_main)
-
-        self._doc_meta_label = QLabel("Open an image or PDF to begin examination.")
-        self._doc_meta_label.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 400;")
-        main_row.addWidget(self._doc_meta_label)
-
-        self._integrity_badge = QLabel("")
-        self._integrity_badge.setStyleSheet("""
-            font-size: 11px; font-weight: 600; color: #16A34A;
-            background-color: #DCFCE7; border: 1px solid #BBF7D0;
-            border-radius: 4px; padding: 2px 8px;
-        """)
-        self._integrity_badge.setVisible(False)
-        main_row.addWidget(self._integrity_badge)
-
-        main_row.addStretch()
-        info_col.addLayout(main_row)
-
-        layout.addLayout(info_col, 1)
-
-        # Action Buttons
-        self._btn_context_open_img = QPushButton("Open Image")
-        self._btn_context_open_img.setFixedHeight(32)
-        self._btn_context_open_img.setStyleSheet("""
-            QPushButton {
-                background-color: #0F172A;
-                color: #FFFFFF;
-                border: 2px solid #000000;
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-            QPushButton:hover {
-                background-color: #1E293B;
-                border-color: #B08D3A;
-            }
-        """)
-        self._btn_context_open_img.clicked.connect(self._on_import_image)
-        layout.addWidget(self._btn_context_open_img)
-
-        self._btn_context_open_pdf = QPushButton("Open PDF")
-        self._btn_context_open_pdf.setFixedHeight(32)
-        self._btn_context_open_pdf.setStyleSheet("""
-            QPushButton {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-size: 12px;
-                font-weight: 500;
-                color: #0F172A;
-            }
-            QPushButton:hover {
-                background-color: #F8FAFC;
-                border-color: #94A3B8;
-            }
-        """)
-        self._btn_context_open_pdf.clicked.connect(self._on_import_pdf)
-        layout.addWidget(self._btn_context_open_pdf)
-
-        self._btn_context_change = QPushButton("Change Document")
-        self._btn_context_change.setFixedHeight(32)
-        self._btn_context_change.setStyleSheet("""
-            QPushButton {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-size: 12px;
-                font-weight: 500;
-                color: #0F172A;
-            }
-            QPushButton:hover {
-                background-color: #F8FAFC;
-                border-color: #94A3B8;
-            }
-        """)
-        self._btn_context_change.clicked.connect(self._on_open_document)
-        self._btn_context_change.setVisible(False)
-        layout.addWidget(self._btn_context_change)
-
-        self._btn_context_close = QPushButton()
-        self._btn_context_close.setIcon(get_icon(Icons.CLOSE, color="#334155"))
-        self._btn_context_close.setIconSize(QSize(16, 16))
-        self._btn_context_close.setToolTip("Close current document")
-        self._btn_context_close.setFixedSize(32, 32)
-        self._btn_context_close.setCursor(QCursor(Qt.PointingHandCursor))
-        self._btn_context_close.setStyleSheet("""
-            QPushButton {
-                background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 6px;
-            }
-            QPushButton:hover {
-                background-color: #FEE2E2;
-                border-color: #F87171;
-            }
-            QPushButton:pressed {
-                background-color: #FECACA;
-                border-color: #EF4444;
-            }
-        """)
-        self._btn_context_close.clicked.connect(self._on_close_document)
-        self._btn_context_close.setVisible(False)
-        layout.addWidget(self._btn_context_close)
-
-        return bar
 
     # ── Tab Management ───────────────────────────────────────
 
@@ -659,7 +523,11 @@ class MainWindow(QMainWindow):
 
     def _load_document(self, path: str):
         """Load a document and update the UI cleanly."""
+        if getattr(self, "_loading_doc", False):
+            return
+        self._loading_doc = True
         try:
+            path = os.path.normpath(os.path.abspath(path))
             if not os.path.exists(path):
                 QMessageBox.warning(
                     self, "File Not Found",
@@ -688,17 +556,17 @@ class MainWindow(QMainWindow):
             # Switch to document analysis
             self._switch_page(NavPage.DOCUMENT_ANALYSIS.value)
 
-            # Load in viewer
+            # Load in viewer using already-parsed doc (no duplicate hash/load)
             doc_page: DocumentAnalysisPage = self._workspace.widget(
                 self._pages[NavPage.DOCUMENT_ANALYSIS.value]
             )
-            doc_page.document_viewer.load_file(path)
+            doc_page.document_viewer.load_file(path, document=doc, emit_signal=False)
 
             # Update inspector
             self._inspector.update_document(doc)
 
+            # Emits context_changed -> _on_context_changed (syncs header, status bar, & all pages once)
             self._app_state.set_current_context(case, evidence, doc)
-            self._sync_context_to_pages(self._app_state.context)
 
             # Update status bar
             self._status_bar.set_document(doc.file_name)
@@ -716,14 +584,12 @@ class MainWindow(QMainWindow):
                 db = get_db()
                 db.add_recent_file(path, doc.file_name, doc.file_type)
                 if self._current_case:
-                    db._conn.execute(
-                        """INSERT INTO case_events
-                           (case_id, evidence_id, event_type, description, timestamp)
-                           VALUES (?, ?, ?, ?, ?)""",
-                        (self._current_case.case_id, self._current_evidence.evidence_id if self._current_evidence else "",
-                         "Document Loaded", f"Loaded {doc.file_name}", __import__('datetime').datetime.now().isoformat())
+                    db.add_case_event(
+                        self._current_case.case_id,
+                        self._current_evidence.evidence_id if self._current_evidence else "",
+                        "Document Loaded",
+                        f"Loaded {doc.file_name}",
                     )
-                    db._conn.commit()
             except Exception:
                 pass
 
@@ -737,21 +603,63 @@ class MainWindow(QMainWindow):
                 f"Permission denied while attempting to read file:\n{path}"
             )
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self._status_bar.set_status(AppStatus.ERROR)
-            QMessageBox.critical(
-                self, "Error",
-                f"An unexpected error occurred while loading the document:\n\n{str(e)}"
-            )
             logger.error(f"Error loading document: {e}")
+            if QApplication.instance() and hasattr(QApplication.instance(), "_headless") and QApplication.instance()._headless:
+                pass
+            else:
+                QMessageBox.critical(
+                    self, "Error",
+                    f"An unexpected error occurred while loading the document:\n\n{str(e)}"
+                )
+
+        finally:
+            self._loading_doc = False
 
     def _on_document_loaded(self, path: str):
         """Handle document loaded signal from viewer."""
-        if path and (not self._current_document or self._current_document.file_path != path):
-            self._load_document(path)
+        if path:
+            norm_new = os.path.normpath(os.path.abspath(path))
+            cur_path = os.path.normpath(os.path.abspath(self._current_document.file_path)) if self._current_document else ""
+            if not self._current_document or cur_path != norm_new:
+                self._load_document(norm_new)
+
+    def _get_active_processed_bgr(self):
+        """Return (bgr_array, is_bgr=True) if Document Analysis or ELA holds an active processed buffer."""
+        from services import image_processing as ip
+        doc_idx = self._pages.get(NavPage.DOCUMENT_ANALYSIS.value)
+        if doc_idx is not None:
+            doc_page = self._workspace.widget(doc_idx)
+            if hasattr(doc_page, "document_viewer") and hasattr(doc_page.document_viewer, "is_modified"):
+                if doc_page.document_viewer.is_modified():
+                    qimg = doc_page.document_viewer.get_current_image()
+                    arr = ip.qimage_to_cv(qimg) if qimg else None
+                    if arr is not None:
+                        return arr, True
+        ela_idx = self._pages.get(NavPage.ELA.value)
+        if ela_idx is not None:
+            ela_page = self._workspace.widget(ela_idx)
+            qimg = getattr(ela_page, "_ela_image", None)
+            if qimg is not None and not qimg.isNull():
+                arr = ip.qimage_to_cv(qimg)
+                if arr is not None:
+                    return arr, True
+        return None, True
 
     def _on_page_changed(self, page_num: int):
         if self._current_document:
-            self._status_bar.set_page(page_num, max(1, self._current_document.page_count))
+            safe_page = max(1, int(page_num))
+            self._current_document.current_page = safe_page
+            self._app_state.set_current_page(safe_page)
+            self._status_bar.set_page(safe_page, max(1, self._current_document.page_count))
+            hist_idx = self._pages.get(NavPage.HISTOGRAM.value)
+            if hist_idx is not None:
+                hist_page = self._workspace.widget(hist_idx)
+                ctx = self._app_state.context
+                if ctx and ctx.document and hasattr(hist_page, "set_current_context"):
+                    hist_page.set_current_context(ctx)
 
     def _on_file_dropped(self, path: str):
         """Handle file dropped onto viewer."""
@@ -779,6 +687,7 @@ class MainWindow(QMainWindow):
             curr_doc = None
             self._current_evidence = None
             self._current_document = None
+            self._inspector.update_document(None)
 
         self._app_state.set_current_context(case, curr_ev, curr_doc)
 
@@ -810,10 +719,15 @@ class MainWindow(QMainWindow):
         existing = db.get_evidence_by_path(case.case_id, doc.file_path)
         if existing:
             evidence = EvidenceModel.from_dict(existing)
-            # Reverify SHA-256 integrity
+            # Reverify SHA-256 integrity against original stored acquisition digest
             if evidence.sha256 and evidence.sha256 != doc.sha256:
                 doc.integrity_status = "INTEGRITY CHANGED"
                 evidence.status = "INTEGRITY CHANGED"
+                db.update_evidence(
+                    evidence.evidence_id,
+                    case.case_id,
+                    {"status": "INTEGRITY CHANGED"},
+                )
                 db.add_case_event(
                     case.case_id, evidence.evidence_id, "INTEGRITY CHANGED",
                     f"SHA-256 mismatch for {doc.file_name}! Recorded: {evidence.sha256[:12]}..., Current: {doc.sha256[:12]}..."
@@ -821,8 +735,19 @@ class MainWindow(QMainWindow):
             else:
                 doc.integrity_status = "INTEGRITY VERIFIED"
                 evidence.status = "INTEGRITY VERIFIED"
+                if existing.get("status") != "INTEGRITY VERIFIED":
+                    db.update_evidence(
+                        evidence.evidence_id,
+                        case.case_id,
+                        {"status": "INTEGRITY VERIFIED"},
+                    )
             evidence.sha256 = evidence.sha256 or doc.sha256
             evidence.md5 = evidence.md5 or doc.md5
+            if isinstance(getattr(doc, "metadata_record", None), dict):
+                doc.metadata_record["case_id"] = case.case_id
+                doc.metadata_record["evidence_id"] = evidence.evidence_id
+                doc.metadata_record.setdefault("integrity", {})["expected_acquisition_sha256"] = evidence.sha256
+                doc.metadata_record["integrity"]["matches_expected"] = (evidence.sha256 == doc.sha256)
             return evidence
 
         evidence = EvidenceModel(
@@ -856,6 +781,11 @@ class MainWindow(QMainWindow):
                 "file_size": doc.file_size,
             },
         )
+        if isinstance(getattr(doc, "metadata_record", None), dict):
+            doc.metadata_record["case_id"] = case.case_id
+            doc.metadata_record["evidence_id"] = evidence.evidence_id
+            doc.metadata_record.setdefault("integrity", {})["expected_acquisition_sha256"] = evidence.sha256
+            doc.metadata_record["integrity"]["matches_expected"] = True
         return evidence
 
     def _sync_context_to_pages(self, context: CurrentDocumentContext):
@@ -874,44 +804,33 @@ class MainWindow(QMainWindow):
                     pass
 
     def _on_context_changed(self, context: CurrentDocumentContext):
-        """Update the current evidence bar from shared state and broadcast."""
+        """Update ordered header ribbon, status bar, and pages from shared state."""
         self._sync_context_to_pages(context)
         evidence = context.evidence
         doc = context.document
         case = context.case
 
-        if not doc:
-            self._context_main.setText("No document loaded")
-            case_title = case.case_name if case else "No active case"
-            case_id = case.case_id if case else ""
-            case_text = f"Case {case_id} ({case_title})" if case else "No active case"
-            self._doc_meta_label.setText(f"{case_text} — Open an image or PDF to begin examination.")
-            self._evidence_id_badge.setVisible(False)
-            self._integrity_badge.setVisible(False)
-            self._btn_context_open_img.setVisible(True)
-            self._btn_context_open_pdf.setVisible(True)
-            self._btn_context_change.setVisible(False)
-            self._btn_context_close.setVisible(False)
-            return
+        if hasattr(self, "_app_header"):
+            self._app_header.update_context(case, evidence, doc)
 
-        evidence_id = evidence.evidence_id if evidence else "EVD-000001"
-        self._evidence_id_badge.setText(evidence_id)
-        self._evidence_id_badge.setVisible(True)
+        self._status_bar.set_case(case.case_id if case else "")
+        self._status_bar.set_evidence(evidence.evidence_id if evidence else "")
+        self._status_bar.set_document(doc.file_name if doc else "")
+        if doc:
+            self._status_bar.set_page(getattr(doc, "current_page", 1), max(1, doc.page_count))
+            self._status_bar.set_integrity(doc.integrity_status or "INTEGRITY VERIFIED")
+        else:
+            self._status_bar.set_page(0, 0)
+            self._status_bar.set_integrity("")
 
-        self._context_main.setText(doc.file_name)
-        page_str = f"Page {doc.current_page} / {max(1, doc.page_count)}"
-        file_type = (doc.file_type or "Document").upper()
-        case_id = case.case_id if case else "Unassigned"
-        self._doc_meta_label.setText(f"{file_type}  •  {page_str}  •  Case {case_id}")
-
-        status = doc.integrity_status or "INTEGRITY VERIFIED"
-        self._integrity_badge.setText(f"✓ {status}")
-        self._integrity_badge.setVisible(True)
-
-        self._btn_context_open_img.setVisible(False)
-        self._btn_context_open_pdf.setVisible(False)
-        self._btn_context_change.setVisible(True)
-        self._btn_context_close.setVisible(True)
+    def _toggle_inspector(self):
+        """Toggle right-side forensic inspector visibility and expand/restore workspace."""
+        if hasattr(self, "_inspector"):
+            is_vis = self._inspector.isVisible()
+            self._inspector.setVisible(not is_vis)
+            if not is_vis:
+                total_w = self.width() if self.width() > 800 else 1600
+                self._main_splitter.setSizes([int(total_w * 0.22), int(total_w * 0.53), int(total_w * 0.25)])
 
     def _on_close_document(self):
         """Close the active document while preserving the current case."""
@@ -928,21 +847,29 @@ class MainWindow(QMainWindow):
         try:
             if self._current_case and self._current_evidence:
                 db = get_db()
-                db._conn.execute(
-                    """INSERT INTO case_events
-                       (case_id, evidence_id, event_type, description, timestamp)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (self._current_case.case_id, self._current_evidence.evidence_id, 
-                     "Document Closed", "Closed active document", __import__('datetime').datetime.now().isoformat())
+                db.add_case_event(
+                    self._current_case.case_id,
+                    self._current_evidence.evidence_id,
+                    "Document Closed",
+                    "Closed active document",
                 )
-                db._conn.commit()
         except Exception:
             pass
 
         self._current_document = None
         self._current_evidence = None
-        self._app_state.clear_document(keep_case=True)
         self._inspector.update_document(None)
+        ocr_page = self._workspace.widget(self._pages[NavPage.OCR.value])
+        if hasattr(ocr_page, "reset_workspace"):
+            ocr_page.reset_workspace(clear_document=True)
+        doc_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value])
+        if hasattr(doc_page, "clear_workspace"):
+            doc_page.clear_workspace()
+        self._app_state.clear_document(keep_case=True)
+        if hasattr(self, "_app_header"):
+            self._app_header.update_context(self._current_case, None, None)
+        self._inspector.update_document(None)
+        self._status_bar.set_evidence("")
         self._status_bar.set_document("")
         self._status_bar.set_page(0, 0)
         self._status_bar.set_integrity("")
@@ -981,7 +908,7 @@ class MainWindow(QMainWindow):
 
         if out_path:
             # Prevent accidental silent overwrite of original source
-            if self._current_document and os.path.abspath(out_path) == os.path.abspath(self._current_document.file_path):
+            if self._current_document and os.path.normcase(os.path.realpath(out_path)) == os.path.normcase(os.path.realpath(self._current_document.file_path)):
                 QMessageBox.warning(
                     self, "Protected File",
                     "Forensic integrity rule: Cannot overwrite the original evidence file directly.\n"
@@ -1088,10 +1015,10 @@ class MainWindow(QMainWindow):
             "This will clear the active document, working image, and OCR results.\n"
             "The current case remains saved in the database.\n\n"
             "Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
         )
-        if reply != QMessageBox.StandardButton.Yes:
+        if reply != QMessageBox.Yes:
             return
 
         # Close all document tabs (except Dashboard)
@@ -1101,6 +1028,13 @@ class MainWindow(QMainWindow):
 
         self._current_document = None
         self._current_evidence = None
+        self._inspector.update_document(None)
+        ocr_page = self._workspace.widget(self._pages[NavPage.OCR.value])
+        if hasattr(ocr_page, "reset_workspace"):
+            ocr_page.reset_workspace(clear_document=True)
+        doc_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value])
+        if hasattr(doc_page, "clear_workspace"):
+            doc_page.clear_workspace()
         self._app_state.clear_document(keep_case=True)
 
         # Reset to dashboard
@@ -1108,8 +1042,10 @@ class MainWindow(QMainWindow):
 
         # Reset status bar
         self._status_bar.set_status(AppStatus.READY)
+        self._status_bar.set_evidence("")
         self._status_bar.set_document("")
         self._status_bar.set_page(0, 0)
+        self._status_bar.set_integrity("")
 
         self.statusBar().showMessage("Workspace reset.", 3000)
 
@@ -1127,28 +1063,109 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No document loaded.", 3000)
             return
 
-        sha256, md5 = calculate_hashes(self._current_document.file_path)
+        path = self._current_document.file_path
+        if not os.path.exists(path):
+            self._current_document.integrity_status = "MISSING FILE"
+            self._inspector.hash_panel.update_hashes("", "", "MISSING FILE")
+            self._status_bar.set_integrity("MISSING FILE")
+            QMessageBox.warning(self, "File Missing", f"Source evidence file is no longer accessible:\n{path}")
+            return
+
+        sha256, md5 = self._app_state.get_cached_hashes(path, force_rehash=True)
         self._current_document.sha256 = sha256
         self._current_document.md5 = md5
-        self._current_document.integrity_status = "Verified" if sha256 else "Error"
 
-        self._inspector.hash_panel.update_hashes(
-            sha256, md5, self._current_document.integrity_status
-        )
-        self._status_bar.set_integrity(self._current_document.integrity_status)
-        self.statusBar().showMessage("Hash calculation complete.", 3000)
+        baseline_sha = getattr(self._current_evidence, "sha256", "") if self._current_evidence else ""
+        if baseline_sha and sha256 and baseline_sha.lower() != sha256.lower():
+            status = "INTEGRITY CHANGED"
+            if self._current_case and self._current_evidence:
+                db = get_db()
+                db.update_evidence(self._current_evidence.evidence_id, self._current_case.case_id, {"status": status})
+                db.add_case_event(
+                    self._current_case.case_id,
+                    self._current_evidence.evidence_id,
+                    "INTEGRITY CHANGED",
+                    f"Disk hash changed! Recorded: {baseline_sha[:12]}..., Current: {sha256[:12]}...",
+                )
+        else:
+            status = "INTEGRITY VERIFIED" if sha256 else "Error"
+
+        self._current_document.integrity_status = status
+        if self._current_evidence:
+            self._current_evidence.status = status
+
+        self._inspector.hash_panel.update_hashes(sha256, md5, status)
+        self._status_bar.set_integrity(status)
+        if hasattr(self, "_app_header"):
+            self._app_header.update_context(self._current_case, self._current_evidence, self._current_document)
+        self.statusBar().showMessage(f"Hash calculation complete ({status}).", 3000)
 
     def _on_verify_hash(self):
-        if not self._current_document or not self._current_document.sha256:
+        if not self._current_document or not self._current_document.file_path:
+            self.statusBar().showMessage("No document loaded.", 3000)
+            return
+
+        expected = (
+            (self._current_evidence.sha256 if self._current_evidence else "")
+            or self._current_document.sha256
+        )
+        if not expected:
             self._on_calculate_hash()
             return
-        QMessageBox.information(
-            self, "Hash Verification",
-            f"File integrity verified.\n\n"
-            f"SHA-256: {self._current_document.sha256}\n"
-            f"MD5: {self._current_document.md5}\n\n"
-            f"Status: Match (Original Evidence Integrity Intact)"
-        )
+
+        path = self._current_document.file_path
+        if not os.path.exists(path):
+            status = "MISSING FILE"
+            self._current_document.integrity_status = status
+            self._status_bar.set_integrity(status)
+            QMessageBox.critical(self, "Verification Failed", f"Source file missing on disk:\n{path}")
+            return
+
+        current_sha, current_md5 = self._app_state.get_cached_hashes(path, force_rehash=True)
+        matched = bool(current_sha and current_sha.lower() == expected.lower())
+        status = "INTEGRITY VERIFIED" if matched else "INTEGRITY CHANGED"
+        self._current_document.sha256 = current_sha
+        self._current_document.md5 = current_md5
+        self._current_document.integrity_status = status
+
+        if self._current_evidence:
+            self._current_evidence.status = status
+            if self._current_case:
+                try:
+                    db = get_db()
+                    db.update_evidence(self._current_evidence.evidence_id, self._current_case.case_id, {"status": status})
+                    if not matched:
+                        db.add_case_event(
+                            self._current_case.case_id,
+                            self._current_evidence.evidence_id,
+                            "INTEGRITY CHANGED",
+                            f"Verification failed: expected {expected[:12]}..., disk {current_sha[:12]}...",
+                        )
+                except Exception as exc:
+                    logger.warning(f"Integrity verification DB log notice: {exc}")
+
+        self._inspector.hash_panel.update_hashes(current_sha, current_md5, status)
+        self._status_bar.set_integrity(status)
+        if hasattr(self, "_app_header"):
+            self._app_header.update_context(self._current_case, self._current_evidence, self._current_document)
+
+        if matched:
+            QMessageBox.information(
+                self, "Hash Verification",
+                f"On-disk file integrity verified.\n\n"
+                f"Expected SHA-256: {expected}\n"
+                f"Computed SHA-256: {current_sha}\n"
+                f"Computed MD5: {current_md5}\n\n"
+                f"Status: Match (Original Evidence Integrity Intact)"
+            )
+        else:
+            QMessageBox.warning(
+                self, "Integrity Mismatch Detected",
+                f"WARNING: File bytes on disk differ from recorded evidence hash!\n\n"
+                f"Recorded SHA-256: {expected}\n"
+                f"Current Disk SHA-256: {current_sha}\n\n"
+                f"Status: {status}"
+            )
 
     # ── View Operations ──────────────────────────────────────
 
@@ -1184,9 +1201,6 @@ class MainWindow(QMainWindow):
 
     def _toggle_nav(self):
         self._nav_panel.setVisible(not self._nav_panel.isVisible())
-
-    def _toggle_inspector(self):
-        self._inspector.setVisible(not self._inspector.isVisible())
 
     def _toggle_toolbar(self):
         self._toolbar.setVisible(not self._toolbar.isVisible())
@@ -1337,8 +1351,35 @@ class MainWindow(QMainWindow):
             logger.warning(f"Could not restore workspace state: {e}")
 
     def closeEvent(self, event):
-        """Save workspace state before closing."""
+        """Save workspace state, stop background workers gracefully, and close SQLite safely."""
         self._save_workspace()
+        try:
+            for idx in self._pages.values():
+                pg = self._workspace.widget(idx)
+                if pg is None:
+                    continue
+                if hasattr(pg, "shutdown_workers"):
+                    pg.shutdown_workers(timeout_ms=2000)
+                if hasattr(pg, "_doc_exam_widget") and hasattr(pg._doc_exam_widget, "shutdown_workers"):
+                    pg._doc_exam_widget.shutdown_workers(timeout_ms=2000)
+                if hasattr(pg, "_image_exam_widget") and hasattr(pg._image_exam_widget, "shutdown_workers"):
+                    pg._image_exam_widget.shutdown_workers(timeout_ms=2000)
+                w = getattr(pg, "_worker", None)
+                if w is not None and hasattr(w, "isRunning") and w.isRunning():
+                    if hasattr(w, "cancel"):
+                        w.cancel()
+                    w.wait(2000)
+                aw = getattr(pg, "_active_worker", None)
+                if aw is not None and hasattr(aw, "isRunning") and aw.isRunning():
+                    if hasattr(aw, "cancel"):
+                        aw.cancel()
+                    aw.wait(2000)
+        except Exception as exc:
+            logger.debug(f"Worker teardown notice: {exc}")
+        try:
+            get_db().close()
+        except Exception as exc:
+            logger.debug(f"Database shutdown notice: {exc}")
         super().closeEvent(event)
 
     # ── Utilities ────────────────────────────────────
