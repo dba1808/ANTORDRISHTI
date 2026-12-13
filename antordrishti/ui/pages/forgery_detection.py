@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QTabWidget, QFrame, QScrollArea, QGroupBox, QRadioButton
 )
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSignal
 
 from app.theme import Colors, Spacing
 from ui.widgets.common import (
@@ -17,7 +17,9 @@ from ui.widgets.common import (
 
 
 class _CopyMoveModule(QWidget):
-    """Copy-Move Detection module."""
+    """Copy-Move Detection overview routing directly to the active SIFT engine."""
+
+    open_sift_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -25,31 +27,37 @@ class _CopyMoveModule(QWidget):
         layout.setContentsMargins(Spacing.MD, Spacing.MD, Spacing.MD, Spacing.MD)
         layout.setSpacing(Spacing.SM)
 
-        layout.addWidget(SectionLabel("Copy-Move Detection"))
+        layout.addWidget(SectionLabel("Copy-Move Forgery Detection"))
 
-        # Method
-        layout.addWidget(QLabel("Method:"))
-        self._method = QComboBox()
-        self._method.addItems(["Block-Based", "Keypoint-Based"])
-        layout.addWidget(self._method)
-
-        # Features
-        layout.addWidget(QLabel("Features:"))
+        layout.addWidget(QLabel("Available & Planned Techniques:"))
         self._features = QComboBox()
-        self._features.addItems(["SIFT", "SURF", "ORB"])
+        self._features.addItems([
+            "SIFT-Based Detection — AVAILABLE",
+            "DCT-Based Detection — COMING SOON",
+            "PCA-Based Detection — COMING SOON",
+            "AKAZE-Based Detection — COMING SOON",
+            "Deep Learning-Based Detection — COMING SOON",
+        ])
+        for row_idx in range(1, 5):
+            item = self._features.model().item(row_idx)
+            if item is not None:
+                item.setEnabled(False)
         layout.addWidget(self._features)
 
         layout.addWidget(Separator())
-        layout.addWidget(SectionLabel("Analysis"))
-        for item in ["Feature Matching", "Geometric Verification",
-                      "Transformation Analysis", "Region Localization"]:
-            layout.addWidget(InfoRow(item, "Not Analysed"))
+        layout.addWidget(SectionLabel("SIFT Pipeline Stages"))
+        for item, state in (
+            ("SIFT Feature Extraction", "Ready (OpenCV SIFT)"),
+            ("Spatial + Lowe Ratio Matching", "Ready"),
+            ("RANSAC Geometric Verification", "Ready"),
+            ("DBSCAN Region Clustering", "Ready"),
+        ):
+            layout.addWidget(InfoRow(item, state))
 
         layout.addWidget(Separator())
-        layout.addWidget(ActionButton("Run Detection", primary=True))
-        layout.addWidget(ActionButton("Show Matches"))
-        layout.addWidget(ActionButton("Show Mask"))
-        layout.addWidget(ActionButton("Add Finding"))
+        btn_open = ActionButton("Open SIFT Copy-Move Workspace", primary=True)
+        btn_open.clicked.connect(self.open_sift_requested.emit)
+        layout.addWidget(btn_open)
         layout.addStretch()
 
 
@@ -87,6 +95,8 @@ class _SimpleModule(QWidget):
 class ForgeryDetectionPage(QWidget):
     """Forgery Detection page with passive and active sections."""
 
+    open_sift_requested = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -120,7 +130,9 @@ class ForgeryDetectionPage(QWidget):
 
         # Passive tab
         passive_tabs = QTabWidget()
-        passive_tabs.addTab(_CopyMoveModule(), "Copy-Move")
+        cm_mod = _CopyMoveModule()
+        cm_mod.open_sift_requested.connect(self.open_sift_requested.emit)
+        passive_tabs.addTab(cm_mod, "Copy-Move (SIFT)")
         passive_tabs.addTab(_SplicingModule(), "Splicing")
         passive_tabs.addTab(
             _SimpleModule("Resampling Detection", [

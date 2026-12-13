@@ -297,6 +297,12 @@ class DocumentForensicsPage(QWidget):
         else:
             self._content_stack.setCurrentIndex(1)
 
+    def set_workspace_mode(self, mode: str):
+        """Hide the top image switcher when inside the dedicated PDF Forensics workspace."""
+        mode = (mode or "").strip().lower()
+        if hasattr(self, "_module_selector"):
+            self._module_selector.setVisible(mode != "pdf")
+
     def set_current_context(self, context):
         """Set the current document context while keeping PDF and Image workspaces isolated."""
         self._current_context = context

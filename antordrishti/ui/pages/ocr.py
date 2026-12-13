@@ -8,7 +8,7 @@ processing status, and evidence integrity display.
 import os
 import logging
 from datetime import datetime
-from typing import Optional
+from typing import Optional, cast
 
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
     QComboBox, QFileDialog, QApplication, QSizePolicy, QMessageBox,
     QProgressBar, QGridLayout, QTabWidget,
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QSize
+from PyQt5.QtCore import Qt, pyqtSignal, QSize, QTimer
 from PyQt5.QtGui import QImage, QPixmap, QFont, QCursor, QColor
 
 from app.theme import Colors, Spacing, Fonts, Bg, Border, Text, Brand
@@ -52,7 +52,7 @@ class ProcessingStepItem(QWidget):
 
         self._icon = QLabel("○")
         self._icon.setFixedWidth(16)
-        self._icon.setAlignment(Qt.AlignCenter)
+        self._icon.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         self._icon.setStyleSheet("font-size: 12px; color: #94A3B8;")
 
         self._label = QLabel(label)
@@ -143,7 +143,7 @@ class LanguageResultCard(QFrame):
 
         # Separator
         sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
+        sep.setFrameShape(cast(QFrame.Shape, QFrame.Shape.HLine))
         sep.setStyleSheet("background-color: #F1F5F9; max-height: 1px;")
         layout.addWidget(sep)
 
@@ -385,7 +385,9 @@ class OCRPage(QWidget):
         s_layout.addWidget(self._engine_status)
 
         self._btn_setup_indic = QPushButton("⚙ Setup")
-        self._btn_setup_indic.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_setup_indic.setCursor(
+            QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor))
+        )
         self._btn_setup_indic.setStyleSheet("""
             QPushButton {
                 font-size: 11px;
@@ -438,11 +440,11 @@ class OCRPage(QWidget):
         self._class_badge = QLabel("Document: —")
 
         # ── Main Splitter (Vertical: Workspace vs Extracted Text) ──
-        self.main_splitter = QSplitter(Qt.Vertical)
+        self.main_splitter = QSplitter(cast(Qt.Orientation, Qt.Orientation.Vertical))
         self.main_splitter.setHandleWidth(6)
         self.main_splitter.setChildrenCollapsible(False)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(cast(Qt.Orientation, Qt.Orientation.Horizontal))
         splitter.setHandleWidth(6)
         splitter.setChildrenCollapsible(False)
 
@@ -465,19 +467,20 @@ class OCRPage(QWidget):
         r2_layout.setContentsMargins(14, 4, 14, 4)
         r2_layout.setSpacing(8)
 
+        _hand_cursor = QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor))
         self._btn_original = QPushButton("Original")
         self._btn_original.setCheckable(True)
         self._btn_original.setChecked(True)
-        self._btn_original.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_original.setCursor(_hand_cursor)
         self._btn_enhanced = QPushButton("OCR Enhanced")
         self._btn_enhanced.setCheckable(True)
-        self._btn_enhanced.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_enhanced.setCursor(_hand_cursor)
         self._btn_regions = QPushButton("OCR Regions")
         self._btn_regions.setCheckable(True)
-        self._btn_regions.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_regions.setCursor(_hand_cursor)
         self._btn_split = QPushButton("Split View")
         self._btn_split.setCheckable(True)
-        self._btn_split.setCursor(QCursor(Qt.PointingHandCursor))
+        self._btn_split.setCursor(_hand_cursor)
 
         for btn in (self._btn_original, self._btn_enhanced, self._btn_regions, self._btn_split):
             btn.setFixedHeight(28)
@@ -516,7 +519,7 @@ class OCRPage(QWidget):
 
         # Thin vertical divider
         v_sep = QFrame()
-        v_sep.setFrameShape(QFrame.VLine)
+        v_sep.setFrameShape(cast(QFrame.Shape, QFrame.Shape.VLine))
         v_sep.setStyleSheet("background-color: #E5E9EF; max-width: 1px; margin: 4px 6px;")
         r2_layout.addWidget(v_sep)
 
@@ -535,7 +538,7 @@ class OCRPage(QWidget):
         left_layout.addWidget(row2_bar)
 
         # Image preview area with synchronous Split View
-        self._preview_splitter = QSplitter(Qt.Horizontal)
+        self._preview_splitter = QSplitter(cast(Qt.Orientation, Qt.Orientation.Horizontal))
         self._preview_splitter.setHandleWidth(4)
         self._preview_splitter.setStyleSheet("""
             QSplitter::handle {
@@ -628,7 +631,7 @@ class OCRPage(QWidget):
 
         # Drop zone hint
         drop_hint = QLabel("Drag & drop an image or PDF here, or use Run OCR →")
-        drop_hint.setAlignment(Qt.AlignCenter)
+        drop_hint.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         drop_hint.setStyleSheet(
             "font-size: 10px; color: #94A3B8; padding: 4px; "
             "background-color: #F8FAFC; border-top: 1px solid #E2E8F0;"
@@ -643,7 +646,7 @@ class OCRPage(QWidget):
         right_scroll = QScrollArea()
         right_scroll.setWidgetResizable(True)
         right_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarAlwaysOff
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         )
         right_scroll.setStyleSheet("""
             QScrollArea { background-color: #FAFBFC; border: none; }
@@ -985,9 +988,9 @@ class OCRPage(QWidget):
         # Enable drag and drop
         self.setAcceptDrops(True)
 
-        # Initialize engine status and model catalog
-        self._update_engine_status()
-        self._populate_model_catalog()
+        # Defer heavy OCR engine probing until after MainWindow is shown for fast startup
+        QTimer.singleShot(80, self._update_engine_status)
+        QTimer.singleShot(120, self._populate_model_catalog)
 
     # ═══════════════════════════════════════════════════════════
     # PUBLIC API
@@ -1806,7 +1809,7 @@ class OCRPage(QWidget):
             self._exam_matrix_table.setItem(i, 0, QTableWidgetItem(name))
             
             status_item = QTableWidgetItem(status)
-            status_item.setTextAlignment(Qt.AlignCenter)
+            status_item.setTextAlignment(cast(int, Qt.AlignmentFlag.AlignCenter))
             if status == "✓":
                 status_item.setForeground(QColor("#2E7D32"))
             else:
@@ -1894,7 +1897,7 @@ class OCRPage(QWidget):
         self._update_engine_status()
 
         msg = QMessageBox(self)
-        msg.setIcon(QMessageBox.Warning)
+        msg.setIcon(cast(QMessageBox.Icon, QMessageBox.Icon.Warning))
         msg.setWindowTitle("OCR Engine Notice")
         msg.setText("OCR text extraction could not be completed.")
         summary_line = (error_msg or "").strip().splitlines()[0][:200] if error_msg else "Unknown OCR failure."

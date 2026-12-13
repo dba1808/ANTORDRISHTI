@@ -8,7 +8,7 @@ Primary forensic workspace integrating:
 - Analysis History stack with Undo, Redo, and Reset
 """
 
-from typing import Optional, List
+from typing import Optional, List, cast
 import os
 import cv2
 import numpy as np
@@ -44,7 +44,9 @@ class ForensicToolsPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )  # type: ignore[arg-type]
         self.setMinimumWidth(310)
         self.setMaximumWidth(700)
         self.setStyleSheet("background-color: #FFFFFF;")
@@ -56,54 +58,62 @@ class ForensicToolsPanel(QWidget):
 
         # Tab Widget for organized categories
         self.tabs = QTabWidget()
+        self.tabs.setIconSize(QSize(14, 14))
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
                 border: none;
                 background-color: #FFFFFF;
             }
-            QTabBar::tab {
+            QTabBar {
                 background-color: #F8FAFC;
-                border: 1px solid #DCE3E8;
-                border-bottom: none;
-                padding: 6px 10px;
+                border-bottom: 1px solid #DCE3E8;
+            }
+            QTabBar::tab {
+                background-color: rgba(255, 255, 255, 0.72);
+                border: 1px solid rgba(220, 227, 232, 0.8);
+                padding: 6px 12px;
                 font-size: 11px;
                 font-weight: 600;
                 color: #71808E;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                margin-right: 2px;
+                border-radius: 6px;
+                margin: 3px 3px 3px 0px;
             }
             QTabBar::tab:selected {
                 background-color: #FFFFFF;
                 color: #17212D;
+                border: 1px solid #B8E2DE;
                 border-bottom: 2.5px solid #229D91;
             }
             QTabBar::tab:hover:!selected {
-                background-color: #E8F5F4;
+                background-color: rgba(232, 245, 244, 0.7);
                 color: #17212D;
             }
         """)
 
         # Tab 1: Histogram & Image Information (Prominent as per Requirement 13)
         self.hist_tab = self._build_histogram_tab()
-        self.tabs.addTab(self.hist_tab, "Histogram & Info")
+        self.tabs.addTab(self.hist_tab, get_icon("mdi.chart-bar", "#229D91"), "Histogram & Info")
 
         # Tab 2: OpenCV Tools (Enhancement, Blur, Edges, Channels)
         self.tools_tab = self._build_tools_tab()
-        self.tabs.addTab(self.tools_tab, "OpenCV Tools")
+        self.tabs.addTab(self.tools_tab, get_icon("mdi.tune-variant", "#229D91"), "OpenCV Tools")
 
         # Tab 3: History & Actions
         self.history_tab = self._build_history_tab()
-        self.tabs.addTab(self.history_tab, "History")
+        self.tabs.addTab(self.history_tab, get_icon("mdi.history", "#229D91"), "History")
 
         layout.addWidget(self.tabs, 1)
 
     def _build_histogram_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
+        scroll.setHorizontalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        )
+        scroll.setVerticalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        )
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -152,7 +162,9 @@ class ForensicToolsPanel(QWidget):
 
         # Large clean histogram chart display
         self.hist_chart_label = QLabel("Histogram will display when document is loaded.")
-        self.hist_chart_label.setAlignment(Qt.AlignCenter)
+        self.hist_chart_label.setAlignment(
+            cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter)
+        )
         self.hist_chart_label.setStyleSheet("""
             QLabel {
                 background-color: #F8FAFC;
@@ -211,8 +223,10 @@ class ForensicToolsPanel(QWidget):
     def _build_tools_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
+        scroll.setHorizontalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        )
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -370,6 +384,12 @@ class ForensicToolsPanel(QWidget):
         """)
         layout.addWidget(self.history_list, 1)
 
+        layout.addWidget(SectionLabel("Image Database History"))
+        self.db_history_list = QListWidget()
+        self.db_history_list.setMaximumHeight(150)
+        self.db_history_list.setStyleSheet(self.history_list.styleSheet())
+        layout.addWidget(self.db_history_list)
+
         btn_row = QHBoxLayout()
         btn_row.setSpacing(6)
         btn_undo = ActionButton("Undo (Ctrl+Z)")
@@ -390,6 +410,12 @@ class ForensicToolsPanel(QWidget):
 
         return w
 
+    def set_db_history(self, entries: List[str]):
+        self.db_history_list.clear()
+        for entry in entries:
+            self.db_history_list.addItem(entry)
+        if not entries:
+            self.db_history_list.addItem("No recorded image operations yet.")
     def update_history_list(self, steps: List[str], current_idx: int):
         self.history_list.clear()
         for i, step in enumerate(steps):
@@ -415,8 +441,8 @@ class ForensicToolsPanel(QWidget):
             h = max(160, self.hist_chart_label.height() - 8)
             self.hist_chart_label.setPixmap(self._current_hist_pixmap.scaled(
                 w, h,
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation
+                cast(Qt.AspectRatioMode, Qt.AspectRatioMode.KeepAspectRatio),
+                cast(Qt.TransformationMode, Qt.TransformationMode.SmoothTransformation),
             ))
 
     def resizeEvent(self, event):
@@ -450,7 +476,9 @@ class DocumentAnalysisPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )  # type: ignore[arg-type]
         self.setMinimumWidth(560)
         self.setStyleSheet("background-color: #FFFFFF;")
 
@@ -466,7 +494,7 @@ class DocumentAnalysisPage(QWidget):
         layout.addWidget(self.viewer_toolbar)
 
         # Splitter between central DocumentViewer and right ForensicToolsPanel
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(cast(Qt.Orientation, Qt.Orientation.Horizontal))
         splitter.setHandleWidth(6)
         splitter.setChildrenCollapsible(False)
         splitter.setStyleSheet("""
@@ -508,7 +536,12 @@ class DocumentAnalysisPage(QWidget):
         self.viewer_toolbar.tool_selected.connect(self._on_toolbar_selected)
 
     def set_current_context(self, context):
-        """Receive the global current case/evidence/document context."""
+        """Receive active image context; never overwrite Image Viewer with PDF documents."""
+        if context and context.document:
+            ftype = (getattr(context.document, "file_type", "") or "").upper()
+            fpath = (getattr(context.document, "file_path", "") or "").lower()
+            if ftype == "PDF" or fpath.endswith(".pdf"):
+                return
         self._current_context = context
         if not context or not context.document or not getattr(context.document, "file_path", ""):
             self.clear_workspace()
@@ -524,12 +557,34 @@ class DocumentAnalysisPage(QWidget):
             filesize=f"{doc.file_size:,} bytes" if doc.file_size else "—",
             pages=str(max(1, doc.page_count))
         )
+        self._refresh_image_db_history()
+
+    def _refresh_image_db_history(self):
+        entries: List[str] = []
+        ctx = getattr(self, "_current_context", None)
+        if ctx and ctx.case:
+            try:
+                from services.db_service import get_db
+                rows = get_db().get_processing_history(
+                    ctx.case.case_id,
+                    evidence_id=ctx.evidence.evidence_id if ctx.evidence else "",
+                    workspace_kind="image",
+                    limit=25,
+                )
+                for r in rows:
+                    ts = (r.get("timestamp") or "")[:16].replace("T", " ")
+                    ev_name = r.get("evidence_name") or r.get("evidence_id") or "Image"
+                    entries.append(f"[{ts}] {ev_name}: {r.get('operation', '')}")
+            except Exception:
+                pass
+        self.tools_panel.set_db_history(entries)
 
     def clear_workspace(self):
         """Completely clear the viewer and reset tools."""
         self._current_context = None
         self.document_viewer.clear()
         self.tools_panel.update_history_list([], -1)
+        self.tools_panel.set_db_history([])
         self.tools_panel.set_histogram_image(None)
         self.tools_panel.set_statistics("—", "—", "—", "—")
         self.tools_panel.set_image_info("—", "—", "—", "—", "1")

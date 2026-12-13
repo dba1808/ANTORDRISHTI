@@ -18,6 +18,8 @@ class ReportsPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._current_context = None
+        self._workspace_mode = ""
+        self._contexts_by_mode = {}
         self._ocr_result = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -35,6 +37,13 @@ class ReportsPage(QWidget):
         t = QLabel("Forensic Examination Report Generator")
         t.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {Text.PRIMARY};")
         tb.addWidget(t)
+        tb.addSpacing(12)
+        self._scope_badge = QLabel("ALL WORKSPACES")
+        self._scope_badge.setStyleSheet(
+            "background-color: #E8F5F4; color: #1B7E74; border: 1px solid #B8E2DE; "
+            "border-radius: 4px; font-size: 10px; font-weight: 700; padding: 3px 9px;"
+        )
+        tb.addWidget(self._scope_badge)
         tb.addStretch()
         layout.addWidget(title_bar)
 
@@ -176,8 +185,34 @@ class ReportsPage(QWidget):
 
         layout.addWidget(splitter, 1)
 
-    def set_current_context(self, context):
-        """Receive the global current case/evidence/document context."""
+    def set_workspace_mode(self, mode: str):
+        """Scope ReportsPage to 'image', 'pdf', or '' and restore that workspace's evidence."""
+        mode = (mode or "").strip().lower()
+        if mode not in ("image", "pdf"):
+            mode = ""
+        self._workspace_mode = mode
+        if mode in ("image", "pdf"):
+            ctx = self._contexts_by_mode.get(mode)
+            if ctx is None:
+                try:
+                    from services.app_state import get_app_state
+                    ctx = get_app_state().get_workspace_context(mode)
+                except Exception:
+                    ctx = None
+            self._apply_report_context(ctx)
+        self._update_scope_badge()
+
+    def _update_scope_badge(self):
+        ctx = self._current_context
+        doc_name = ctx.document.file_name if (ctx and ctx.document) else "No active evidence"
+        if self._workspace_mode == "image":
+            self._scope_badge.setText(f"IMAGE REPORT  •  {doc_name}")
+        elif self._workspace_mode == "pdf":
+            self._scope_badge.setText(f"PDF REPORT  •  {doc_name}")
+        else:
+            self._scope_badge.setText(f"FORENSIC REPORT  •  {doc_name}")
+
+    def _apply_report_context(self, context):
         self._current_context = context
         self._ocr_result = None
         if context and context.case and context.evidence:
@@ -193,6 +228,16 @@ class ReportsPage(QWidget):
             except Exception as e:
                 import logging
                 logging.getLogger("antordrishti.reports").warning(f"Could not load OCR results for report: {e}")
+
+    def set_current_context(self, context):
+        """Receive the global current case/evidence/document context."""
+        kind = getattr(context, "workspace_kind", "") if context else ""
+        if kind in ("image", "pdf") and context and context.document:
+            self._contexts_by_mode[kind] = context
+        if self._workspace_mode in ("image", "pdf") and kind in ("image", "pdf") and kind != self._workspace_mode:
+            return
+        self._apply_report_context(context)
+        self._update_scope_badge()
 
     def _on_generate(self):
         from PyQt5.QtWidgets import QMessageBox

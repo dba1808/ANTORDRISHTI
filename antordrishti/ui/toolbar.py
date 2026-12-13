@@ -3,6 +3,7 @@ Antordrishti — Main Toolbar
 Professional forensic desktop toolbar with clear action hierarchy.
 """
 
+from typing import cast
 from PyQt5.QtWidgets import QToolBar, QAction, QWidget, QSizePolicy
 from PyQt5.QtCore import Qt, pyqtSignal, QSize
 
@@ -102,5 +103,8 @@ class MainToolbar(QToolBar):
 
         # Spacer
         spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        spacer.setSizePolicy(
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Expanding),
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Preferred),
+        )
         self.addWidget(spacer)

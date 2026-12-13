@@ -14,6 +14,7 @@ from ui.pages.document_forensics import DocumentForensicsPage
 from ui.pages.camera_analysis import CameraAnalysisPage
 from ui.pages.noise_analysis import NoiseAnalysisPage
 from ui.pages.forgery_detection import ForgeryDetectionPage
+from ui.pages.copy_move_sift_page import CopyMoveSiftPage
 from ui.pages.illumination import IlluminationPage
 from ui.pages.evidence_manager import EvidenceManagerPage
 from ui.pages.evidence_fusion import EvidenceFusionPage
@@ -33,6 +34,7 @@ __all__ = [
     "CameraAnalysisPage",
     "NoiseAnalysisPage",
     "ForgeryDetectionPage",
+    "CopyMoveSiftPage",
     "IlluminationPage",
     "EvidenceManagerPage",
     "EvidenceFusionPage",

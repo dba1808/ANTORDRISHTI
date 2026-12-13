@@ -3,6 +3,7 @@ Antordrishti — Case History Dialog
 Browse, open, and delete past forensic cases from SQLite.
 """
 
+from typing import cast
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget,
     QTableWidgetItem, QHeaderView, QPushButton, QMessageBox,
@@ -148,9 +149,9 @@ class CaseHistoryDialog(QDialog):
                 status = case_data.get("status", "Open")
                 status_item = QTableWidgetItem(status)
                 if status == "Open":
-                    status_item.setForeground(Qt.darkGreen)
+                    status_item.setForeground(cast(Qt.GlobalColor, Qt.GlobalColor.darkGreen))
                 elif status == "Closed":
-                    status_item.setForeground(Qt.darkRed)
+                    status_item.setForeground(cast(Qt.GlobalColor, Qt.GlobalColor.darkRed))
                 self._table.setItem(row, 4, status_item)
         except Exception:
             pass

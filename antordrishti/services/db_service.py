@@ -15,6 +15,22 @@ from typing import Optional, List, Dict, Any, Tuple
 
 logger = logging.getLogger("antordrishti")
 
+
+def is_pdf_evidence(file_type: str = "", file_path: str = "") -> bool:
+    """Return True if an evidence record or path represents a PDF document."""
+    ft = str(file_type or "").strip().upper()
+    fp = str(file_path or "").strip().lower()
+    return ft == "PDF" or fp.endswith(".pdf")
+
+
+def matches_workspace_kind(file_type: str = "", file_path: str = "", workspace_kind: str = "") -> bool:
+    """Filter predicate for 'image' vs 'pdf' workspace separation."""
+    kind = (workspace_kind or "").strip().lower()
+    if kind not in ("image", "pdf"):
+        return True
+    is_pdf = is_pdf_evidence(file_type, file_path)
+    return is_pdf if kind == "pdf" else not is_pdf
+
 def _resolve_db_path() -> str:
     """Resolve database path, safely falling back to tempdir if user home is restricted."""
     custom = os.environ.get("ANTORDRISHTI_DB_PATH")
@@ -364,11 +380,43 @@ class DatabaseService:
                 computed_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS copy_move_analyses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                analysis_run_id TEXT UNIQUE NOT NULL,
+                case_id TEXT NOT NULL DEFAULT '',
+                evidence_id TEXT NOT NULL DEFAULT '',
+                evidence_sha256 TEXT NOT NULL DEFAULT '',
+                evidence_type TEXT NOT NULL DEFAULT 'Image',
+                file_path TEXT NOT NULL DEFAULT '',
+                page_number INTEGER NOT NULL DEFAULT 0,
+                extracted_image_id TEXT NOT NULL DEFAULT '',
+                technique TEXT NOT NULL DEFAULT 'SIFT',
+                algorithm_version TEXT NOT NULL DEFAULT 'SIFT-CMFD-1.0.0',
+                config_json TEXT NOT NULL DEFAULT '{}',
+                keypoint_count INTEGER NOT NULL DEFAULT 0,
+                initial_match_count INTEGER NOT NULL DEFAULT 0,
+                filtered_match_count INTEGER NOT NULL DEFAULT 0,
+                verified_inlier_count INTEGER NOT NULL DEFAULT 0,
+                candidate_region_count INTEGER NOT NULL DEFAULT 0,
+                transform_summary TEXT NOT NULL DEFAULT 'Unavailable',
+                transform_json TEXT NOT NULL DEFAULT '{}',
+                localization_artifact_path TEXT NOT NULL DEFAULT '',
+                processing_time_sec REAL NOT NULL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT '',
+                summary_text TEXT NOT NULL DEFAULT '',
+                error_message TEXT DEFAULT '',
+                analyzed_at TEXT NOT NULL,
+                FOREIGN KEY (case_id) REFERENCES cases(case_id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_meta_evidence ON metadata_examinations(evidence_id);
             CREATE INDEX IF NOT EXISTS idx_meta_case ON metadata_examinations(case_id);
             CREATE INDEX IF NOT EXISTS idx_meta_lookup ON metadata_examinations(evidence_id, sha256);
             CREATE INDEX IF NOT EXISTS idx_hist_lookup ON histogram_analyses(evidence_id, sha256, representation, page_number, dpi, roi_key);
             CREATE INDEX IF NOT EXISTS idx_hist_case ON histogram_analyses(case_id);
+            CREATE INDEX IF NOT EXISTS idx_cm_evidence ON copy_move_analyses(evidence_id);
+            CREATE INDEX IF NOT EXISTS idx_cm_case ON copy_move_analyses(case_id);
+            CREATE INDEX IF NOT EXISTS idx_cm_lookup ON copy_move_analyses(evidence_id, evidence_sha256, page_number, extracted_image_id);
             CREATE INDEX IF NOT EXISTS idx_evidence_case ON evidence_items(case_id);
             CREATE INDEX IF NOT EXISTS idx_evidence_path ON evidence_items(file_path);
             CREATE INDEX IF NOT EXISTS idx_ocr_evidence ON ocr_results(evidence_id);
@@ -574,10 +622,31 @@ class DatabaseService:
             logger.error(f"Error adding case event: {e}")
             return False
             
-    def get_case_events(self, case_id: str) -> List[Dict[str, Any]]:
-        """Retrieve events for a case."""
+    def get_case_events(self, case_id: str, workspace_kind: str = "") -> List[Dict[str, Any]]:
+        """Retrieve events for a case, optionally filtered to 'image' or 'pdf' evidence."""
         try:
-            rows = self._conn.execute(
+            kind = (workspace_kind or "").strip().lower()
+            if kind in ("image", "pdf"):
+                rows = self.get_connection().execute(
+                    """SELECT ce.*, ei.file_type AS ev_file_type, ei.file_path AS ev_file_path, ei.name AS ev_name
+                       FROM case_events ce
+                       LEFT JOIN evidence_items ei
+                         ON ce.case_id = ei.case_id AND ce.evidence_id = ei.evidence_id
+                       WHERE ce.case_id = ?
+                       ORDER BY ce.timestamp ASC""",
+                    (case_id,)
+                ).fetchall()
+                result = []
+                for row in rows:
+                    d = dict(row)
+                    ev_id = d.get("evidence_id") or ""
+                    if not ev_id:
+                        continue
+                    if matches_workspace_kind(d.get("ev_file_type", ""), d.get("ev_file_path", ""), kind):
+                        result.append(d)
+                return result
+
+            rows = self.get_connection().execute(
                 "SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp ASC",
                 (case_id,)
             ).fetchall()
@@ -685,14 +754,20 @@ class DatabaseService:
             logger.error(f"Error fetching evidence by path: {e}")
             return None
 
-    def get_evidence_for_case(self, case_id: str) -> List[Dict[str, Any]]:
-        """Retrieve all evidence items for a case."""
+    def get_evidence_for_case(self, case_id: str, workspace_kind: str = "") -> List[Dict[str, Any]]:
+        """Retrieve evidence items for a case, optionally filtered by 'image' or 'pdf'."""
         try:
-            rows = self._conn.execute(
+            rows = self.get_connection().execute(
                 "SELECT * FROM evidence_items WHERE case_id = ? ORDER BY created_at",
                 (case_id,)
             ).fetchall()
-            return [dict(row) for row in rows]
+            items = [dict(row) for row in rows]
+            if (workspace_kind or "").strip().lower() in ("image", "pdf"):
+                return [
+                    it for it in items
+                    if matches_workspace_kind(it.get("file_type", ""), it.get("file_path", ""), workspace_kind)
+                ]
+            return items
         except Exception as e:
             logger.error(f"Error fetching evidence for {case_id}: {e}")
             return []
@@ -813,14 +888,22 @@ class DatabaseService:
             logger.error(f"Error adding recent file: {e}")
             return False
 
-    def get_recent_files(self, limit: int = 10) -> List[Dict[str, Any]]:
-        """Retrieve recent files ordered by most recent first."""
+    def get_recent_files(self, limit: int = 10, workspace_kind: str = "") -> List[Dict[str, Any]]:
+        """Retrieve recent files ordered by most recent first, optionally filtered by workspace."""
         try:
-            rows = self._conn.execute(
+            kind = (workspace_kind or "").strip().lower()
+            fetch_limit = max(limit * 4, 60) if kind in ("image", "pdf") else limit
+            rows = self.get_connection().execute(
                 "SELECT * FROM recent_files ORDER BY opened_at DESC LIMIT ?",
-                (limit,)
+                (fetch_limit,)
             ).fetchall()
-            return [dict(row) for row in rows]
+            items = [dict(row) for row in rows]
+            if kind in ("image", "pdf"):
+                items = [
+                    r for r in items
+                    if matches_workspace_kind(r.get("file_type", ""), r.get("file_path", ""), kind)
+                ][:limit]
+            return items
         except Exception as e:
             logger.error(f"Error fetching recent files: {e}")
             return []
@@ -1163,6 +1246,48 @@ class DatabaseService:
         except Exception as e:
             logger.error(f"Error adding processing history: {e}")
             return False
+
+    def get_processing_history(
+        self,
+        case_id: str,
+        evidence_id: str = "",
+        workspace_kind: str = "",
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Retrieve processing history joined with evidence metadata, filtered by workspace if requested."""
+        try:
+            conn = self.get_connection()
+            if evidence_id:
+                rows = conn.execute(
+                    """SELECT ph.*, ei.name AS evidence_name, ei.file_type AS ev_file_type, ei.file_path AS ev_file_path
+                       FROM processing_history ph
+                       LEFT JOIN evidence_items ei
+                         ON ph.case_id = ei.case_id AND ph.evidence_id = ei.evidence_id
+                       WHERE ph.case_id = ? AND ph.evidence_id = ?
+                       ORDER BY ph.timestamp DESC LIMIT ?""",
+                    (case_id, evidence_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT ph.*, ei.name AS evidence_name, ei.file_type AS ev_file_type, ei.file_path AS ev_file_path
+                       FROM processing_history ph
+                       LEFT JOIN evidence_items ei
+                         ON ph.case_id = ei.case_id AND ph.evidence_id = ei.evidence_id
+                       WHERE ph.case_id = ?
+                       ORDER BY ph.timestamp DESC LIMIT ?""",
+                    (case_id, max(limit * 3, 100) if workspace_kind else limit),
+                ).fetchall()
+            items = [dict(r) for r in rows]
+            kind = (workspace_kind or "").strip().lower()
+            if kind in ("image", "pdf"):
+                items = [
+                    it for it in items
+                    if matches_workspace_kind(it.get("ev_file_type", ""), it.get("ev_file_path", ""), kind)
+                ][:limit]
+            return items
+        except Exception as e:
+            logger.error(f"Error fetching processing history for {case_id}: {e}")
+            return []
 
     def clear_recent_files(self) -> bool:
         """Clear all recent file entries."""
@@ -1536,15 +1661,136 @@ class DatabaseService:
             logger.error(f"Error fetching histogram history for {evidence_id}: {e}")
             return []
 
+    # ── Copy-Move Forgery Detection Persistence ─────────────
+
+    def save_copy_move_analysis(self, record: Dict[str, Any]) -> bool:
+        """Persist a completed or failed Copy-Move SIFT run atomically without duplicating identical runs."""
+        run_id = str(record.get("analysis_run_id") or "").strip()
+        if not run_id:
+            return False
+        try:
+            case_id = str(record.get("case_id") or "")
+            evidence_id = str(record.get("evidence_id") or "")
+            cfg_json = json.dumps(record.get("config") or {}, ensure_ascii=False)
+            tf_json = json.dumps(record.get("transform_params") or {}, ensure_ascii=False)
+            analyzed_at = str(record.get("analyzed_at") or datetime.now().isoformat())
+
+            with self._transaction() as conn:
+                existing = conn.execute(
+                    "SELECT id FROM copy_move_analyses WHERE analysis_run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if existing:
+                    return True
+
+                conn.execute(
+                    """INSERT INTO copy_move_analyses (
+                           analysis_run_id, case_id, evidence_id, evidence_sha256,
+                           evidence_type, file_path, page_number, extracted_image_id,
+                           technique, algorithm_version, config_json,
+                           keypoint_count, initial_match_count, filtered_match_count,
+                           verified_inlier_count, candidate_region_count,
+                           transform_summary, transform_json, localization_artifact_path,
+                           processing_time_sec, status, summary_text, error_message, analyzed_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        run_id,
+                        case_id,
+                        evidence_id,
+                        str(record.get("evidence_sha256") or ""),
+                        str(record.get("evidence_type") or "Image"),
+                        str(record.get("file_path") or ""),
+                        int(record.get("page_number") or 0),
+                        str(record.get("extracted_image_id") or ""),
+                        str(record.get("technique") or "SIFT"),
+                        str(record.get("algorithm_version") or "SIFT-CMFD-1.0.0"),
+                        cfg_json,
+                        int(record.get("keypoint_count") or 0),
+                        int(record.get("initial_match_count") or 0),
+                        int(record.get("filtered_match_count") or 0),
+                        int(record.get("verified_inlier_count") or 0),
+                        int(record.get("candidate_region_count") or 0),
+                        str(record.get("transform_summary") or "Unavailable"),
+                        tf_json,
+                        str(record.get("localization_artifact_path") or ""),
+                        float(record.get("processing_time_sec") or 0.0),
+                        str(record.get("status") or ""),
+                        str(record.get("summary_text") or ""),
+                        str(record.get("error_message") or ""),
+                        analyzed_at,
+                    ),
+                )
+            return True
+        except Exception as e:
+            logger.error(f"Error saving copy-move analysis {run_id}: {e}")
+            return False
+
+    def get_copy_move_analyses_for_evidence(
+        self,
+        evidence_id: str,
+        case_id: str = "",
+        page_number: Optional[int] = None,
+        limit: int = 30,
+    ) -> List[Dict[str, Any]]:
+        """Retrieve persisted Copy-Move SIFT runs strictly for an evidence item (and optional PDF page)."""
+        try:
+            clauses = ["evidence_id = ?"]
+            params: List[Any] = [evidence_id]
+            if case_id:
+                clauses.append("case_id = ?")
+                params.append(case_id)
+            if page_number is not None:
+                clauses.append("page_number = ?")
+                params.append(int(page_number))
+            sql = (
+                f"SELECT * FROM copy_move_analyses WHERE {' AND '.join(clauses)} "
+                f"ORDER BY id DESC LIMIT ?"
+            )
+            params.append(int(limit))
+            rows = self.get_connection().execute(sql, tuple(params)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                try:
+                    d["config"] = json.loads(d.get("config_json") or "{}")
+                except Exception:
+                    d["config"] = {}
+                try:
+                    d["transform_params"] = json.loads(d.get("transform_json") or "{}")
+                except Exception:
+                    d["transform_params"] = {}
+                out.append(d)
+            return out
+        except Exception as e:
+            logger.error(f"Error fetching copy-move analyses for {evidence_id}: {e}")
+            return []
+
+    def get_latest_copy_move_analysis(
+        self,
+        evidence_id: str,
+        case_id: str = "",
+        page_number: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        rows = self.get_copy_move_analyses_for_evidence(
+            evidence_id, case_id=case_id, page_number=page_number, limit=1
+        )
+        return rows[0] if rows else None
+
     # ── Dashboard Helpers & Integrity / Backup ───────────────
 
-    def get_dashboard_evidence_rows(self) -> List[Dict[str, Any]]:
+    def get_dashboard_evidence_rows(self, workspace_kind: str = "") -> List[Dict[str, Any]]:
         """Retrieve evidence summary rows for the Dashboard recent evidence table."""
         try:
             rows = self.get_connection().execute(
-                "SELECT file_path, status, file_size, page_count, sha256 FROM evidence_items ORDER BY created_at DESC"
+                "SELECT file_path, file_type, status, file_size, page_count, sha256 FROM evidence_items ORDER BY created_at DESC"
             ).fetchall()
-            return [dict(r) for r in rows]
+            items = [dict(r) for r in rows]
+            if (workspace_kind or "").strip().lower() in ("image", "pdf"):
+                return [
+                    r for r in items
+                    if matches_workspace_kind(r.get("file_type", ""), r.get("file_path", ""), workspace_kind)
+                ]
+            return items
         except Exception as e:
             logger.error(f"Error fetching dashboard evidence rows: {e}")
             return []

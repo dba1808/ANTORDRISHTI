@@ -176,6 +176,34 @@ class ReportGenerator:
             except Exception as e:
                 logger.debug(f"Metadata report integration notice: {e}")
 
+            # Include persisted SIFT Copy-Move Forgery Detection analyses linked to this evidence
+            try:
+                from services.db_service import get_db
+                cm_runs = get_db().get_copy_move_analyses_for_evidence(evidence.evidence_id, case_id=case.case_id)
+                if cm_runs:
+                    cm = cm_runs[0]
+                    cfg = cm.get("config", {})
+                    f.write("4G. COPY-MOVE FORGERY DETECTION (SIFT)\n")
+                    f.write("-" * 40 + "\n")
+                    f.write(f"Run ID:         {cm.get('analysis_run_id', 'N/A')}\n")
+                    f.write(f"Technique:      {cm.get('technique', 'SIFT')} ({cm.get('algorithm_version', 'SIFT-CMFD-1.0.0')})\n")
+                    f.write(f"Evidence Scope: {cm.get('evidence_type', 'Image')} (Page={cm.get('page_number', 0)})\n")
+                    f.write(f"Parameters:     ratio={cfg.get('lowe_ratio', 0.68)}, min_dist={cfg.get('min_spatial_distance_px', 24)}px, reproj={cfg.get('ransac_reproj_thresh', 4.5)}px, min_inliers={cfg.get('min_inliers', 6)}\n")
+                    f.write(f"Processing Time:{cm.get('processing_time_sec', 0.0):.3f} s\n")
+                    f.write(f"Keypoints:      {cm.get('keypoint_count', 0)}\n")
+                    f.write(f"Initial Matches:{cm.get('initial_match_count', 0)}\n")
+                    f.write(f"Ratio Filtered: {cm.get('filtered_match_count', 0)}\n")
+                    f.write(f"Verified Inliers:{cm.get('verified_inlier_count', 0)}\n")
+                    f.write(f"Candidate Regs: {cm.get('candidate_region_count', 0)}\n")
+                    f.write(f"Transform Est:  {cm.get('transform_summary', 'Unavailable')}\n")
+                    if cm.get("localization_artifact_path"):
+                        f.write(f"Visual Artifact:{cm.get('localization_artifact_path')}\n")
+                    f.write(f"Status:         {cm.get('status', 'N/A')}\n")
+                    f.write(f"Summary:        {cm.get('summary_text', '')}\n")
+                    f.write("Limitations:    SIFT detects texture-supported keypoint correspondence and approximate candidate hulls; naturally repeated patterns or flat textures may cause false positives or misses.\n\n")
+            except Exception as e:
+                logger.debug(f"Copy-move report integration notice: {e}")
+
             f.write("5. CONCLUSION\n")
             f.write("-" * 20 + "\n")
             if ocr_result and ocr_result.overall_confidence < 50.0:
@@ -239,6 +267,34 @@ class ReportGenerator:
                             break
                         c.drawString(60, y, f"- [{fd.get('severity')}] {fd.get('field')}: {str(fd.get('observed_value'))[:65]}")
                         y -= 14
+            except Exception:
+                pass
+
+            try:
+                from services.db_service import get_db
+                cm_runs = get_db().get_copy_move_analyses_for_evidence(evidence.evidence_id, case_id=case.case_id)
+                if cm_runs and y >= 130:
+                    cm = cm_runs[0]
+                    c.setFont("Helvetica-Bold", 11)
+                    c.drawString(50, y, "Copy-Move Forgery Detection (SIFT)")
+                    y -= 16
+                    c.setFont("Helvetica", 10)
+                    for line in [
+                        f"Status: {cm.get('status', 'N/A')} ({cm.get('algorithm_version', 'SIFT-CMFD-1.0.0')})",
+                        f"Keypoints: {cm.get('keypoint_count', 0)} | Filtered: {cm.get('filtered_match_count', 0)} | Verified Inliers: {cm.get('verified_inlier_count', 0)} | Regions: {cm.get('candidate_region_count', 0)}",
+                        f"Transform: {cm.get('transform_summary', 'Unavailable')} ({cm.get('processing_time_sec', 0.0):.2f}s)",
+                    ]:
+                        if y < 90:
+                            break
+                        c.drawString(50, y, line[:95])
+                        y -= 14
+                    art_p = cm.get("localization_artifact_path") or ""
+                    if art_p and os.path.isfile(art_p) and y >= 220:
+                        try:
+                            c.drawImage(art_p, 50, y - 135, width=220, height=130, preserveAspectRatio=True, mask="auto")
+                            y -= 145
+                        except Exception:
+                            pass
             except Exception:
                 pass
 

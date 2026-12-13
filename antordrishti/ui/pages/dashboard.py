@@ -4,7 +4,7 @@ Clinical institutional workstation dashboard with tabbed evidence intake,
 3-card case insights strip, and searchable/filterable recent evidence grid.
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
 import os
 import json
 from datetime import datetime
@@ -19,18 +19,25 @@ from PyQt5.QtGui import QCursor, QFont, QColor, QPainter, QFontMetrics, QDragEnt
 
 from app.resources import get_icon, Icons
 from ui.widgets.common import SectionLabel
-from services.db_service import get_db
+from services.db_service import get_db, matches_workspace_kind
 from services.file_service import format_file_size
 
 
 class _ElidedCardLabel(QLabel):
     """Single-line elided label for KPI cards so long filenames never break layout bounds."""
 
-    def __init__(self, text: str = "", elide_mode=Qt.ElideMiddle, parent=None):
+    def __init__(self, text: str = "", elide_mode: Optional[Qt.TextElideMode] = None, parent=None):
         super().__init__(text, parent)
         self._full_text = text
-        self._elide_mode = elide_mode
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._elide_mode: Qt.TextElideMode = (
+            elide_mode
+            if elide_mode is not None
+            else cast(Qt.TextElideMode, Qt.TextElideMode.ElideMiddle)
+        )
+        self.setSizePolicy(
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Expanding),
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Preferred),
+        )
         self.setMinimumWidth(40)
 
     def setText(self, text: str):
@@ -58,7 +65,11 @@ class _ElidedCardLabel(QLabel):
         rect = self.contentsRect()
         fm = QFontMetrics(self.font())
         elided = fm.elidedText(self._full_text, self._elide_mode, max(0, rect.width()))
-        painter.drawText(rect, int(self.alignment() | Qt.AlignVCenter), elided)
+        painter.drawText(
+            rect,
+            int(self.alignment()) | cast(int, Qt.AlignmentFlag.AlignVCenter),
+            elided,
+        )
 
 
 class _IntakeDropZone(QFrame):
@@ -72,7 +83,9 @@ class _IntakeDropZone(QFrame):
         super().__init__(parent)
         self._accepted_exts = accepted_exts
         self.setAcceptDrops(True)
-        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )  # type: ignore[arg-type]
         self._set_default_style()
 
         layout = QHBoxLayout(self)
@@ -82,7 +95,7 @@ class _IntakeDropZone(QFrame):
         # Left icon badge
         icon_box = QLabel()
         icon_box.setFixedSize(44, 44)
-        icon_box.setAlignment(Qt.AlignCenter)
+        icon_box.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         icon_box.setStyleSheet("""
             background-color: #E8F5F4;
             border: 1px solid #B8E2DE;
@@ -206,7 +219,7 @@ class _QuickActionBtn(QPushButton):
         self.icon_name = icon_name
         self.is_primary = is_primary
         self.setToolTip(tooltip)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor))
         self.setFixedHeight(34)
         self.update_style(is_primary)
 
@@ -262,10 +275,13 @@ class DashboardPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )
         self.setStyleSheet("background-color: #F3F6F8;")
 
         self._current_context = None
+        self._workspace_mode = ""
         self._recent_paths: List[str] = []
         self._all_recent_records: List[Dict[str, Any]] = []
         self._active_filter_type = "All"
@@ -277,6 +293,7 @@ class DashboardPage(QWidget):
         # ── Top tab bar ───────────────────────────────────────────
         self._tabs = QTabWidget()
         self._tabs.setDocumentMode(True)
+        self._tabs.setIconSize(QSize(14, 14))
         self._tabs.setStyleSheet("""
             QTabWidget::pane {
                 border: none;
@@ -287,18 +304,19 @@ class DashboardPage(QWidget):
                 border-bottom: 1px solid #DCE3E8;
             }
             QTabBar::tab {
-                background-color: #FFFFFF;
-                border: none;
-                border-bottom: 2px solid transparent;
-                padding: 10px 24px;
+                background-color: rgba(248, 250, 252, 0.7);
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 8px 18px;
                 font-size: 12px;
                 font-weight: 600;
                 color: #71808E;
-                margin-right: 2px;
+                margin: 5px 4px;
             }
             QTabBar::tab:selected {
-                color: #229D91;
-                border-bottom: 2px solid #229D91;
+                background-color: rgba(232, 245, 244, 0.85);
+                color: #1B7E74;
+                border: 1px solid #B8E2DE;
             }
             QTabBar::tab:hover:!selected {
                 color: #17212D;
@@ -309,8 +327,8 @@ class DashboardPage(QWidget):
             }
         """)
 
-        self._tabs.addTab(self._build_overview_tab(), "Overview")
-        self._tabs.addTab(self._build_actions_tab(), "Quick Actions")
+        self._tabs.addTab(self._build_overview_tab(), get_icon(Icons.DASHBOARD, "#229D91"), "Overview")
+        self._tabs.addTab(self._build_actions_tab(), get_icon(Icons.ANALYSIS, "#229D91"), "Quick Actions")
 
         outer.addWidget(self._tabs, 1)
 
@@ -322,8 +340,10 @@ class DashboardPage(QWidget):
     def _build_overview_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
+        scroll.setHorizontalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        )
         scroll.setStyleSheet("background-color: #F3F6F8; border: none;")
 
         container = QWidget()
@@ -333,11 +353,11 @@ class DashboardPage(QWidget):
         layout.setSpacing(14)
 
         # ── Section 1: Tabbed Evidence Intake ─────────────────────
-        intake_hdr = QLabel("EVIDENCE INTAKE")
-        intake_hdr.setStyleSheet(
+        self._intake_hdr = QLabel("EVIDENCE INTAKE")
+        self._intake_hdr.setStyleSheet(
             "font-size: 11px; font-weight: 700; color: #71808E; letter-spacing: 0.6px;"
         )
-        layout.addWidget(intake_hdr)
+        layout.addWidget(self._intake_hdr)
 
         self._intake_tabs = QTabWidget()
         self._intake_tabs.setFixedHeight(160)
@@ -450,11 +470,11 @@ class DashboardPage(QWidget):
         rec_top.setContentsMargins(0, 2, 0, 0)
         rec_top.setSpacing(10)
 
-        rec_lbl = QLabel("RECENT EVIDENCE")
-        rec_lbl.setStyleSheet(
+        self._rec_lbl = QLabel("RECENT EVIDENCE")
+        self._rec_lbl.setStyleSheet(
             "font-size: 11px; font-weight: 700; color: #71808E; letter-spacing: 0.6px;"
         )
-        rec_top.addWidget(rec_lbl)
+        rec_top.addWidget(self._rec_lbl)
         rec_top.addStretch()
         layout.addLayout(rec_top)
 
@@ -570,23 +590,29 @@ class DashboardPage(QWidget):
             ["#", "DOCUMENT NAME", "TYPE", "SIZE / PAGES", "STATUS", "ACTIONS"]
         )
         hh = self._table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.Fixed)
+        hh.setSectionResizeMode(0, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.Fixed))
         self._table.setColumnWidth(0, 34)
-        hh.setSectionResizeMode(1, QHeaderView.Stretch)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(5, QHeaderView.Fixed)
+        hh.setSectionResizeMode(1, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.Stretch))
+        hh.setSectionResizeMode(2, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.ResizeToContents))
+        hh.setSectionResizeMode(3, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.ResizeToContents))
+        hh.setSectionResizeMode(4, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.ResizeToContents))
+        hh.setSectionResizeMode(5, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.Fixed))
         self._table.setColumnWidth(5, 122)
 
         self._table.verticalHeader().setVisible(False)
-        self._table.setTextElideMode(Qt.ElideMiddle)
-        self._table.setSelectionBehavior(QTableWidget.SelectRows)
-        self._table.setSelectionMode(QTableWidget.SingleSelection)
-        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._table.setTextElideMode(cast(Qt.TextElideMode, Qt.TextElideMode.ElideMiddle))
+        self._table.setSelectionBehavior(
+            cast(QTableWidget.SelectionBehavior, QTableWidget.SelectionBehavior.SelectRows)
+        )
+        self._table.setSelectionMode(
+            cast(QTableWidget.SelectionMode, QTableWidget.SelectionMode.SingleSelection)
+        )
+        self._table.setEditTriggers(
+            cast(QTableWidget.EditTriggers, QTableWidget.EditTrigger.NoEditTriggers)
+        )
         self._table.setAlternatingRowColors(True)
         self._table.setShowGrid(False)
-        self._table.setFocusPolicy(Qt.NoFocus)
+        self._table.setFocusPolicy(cast(Qt.FocusPolicy, Qt.FocusPolicy.NoFocus))
         self._table.cellDoubleClicked.connect(self._on_table_double_clicked)
         self._table.setStyleSheet("""
             QTableWidget {
@@ -711,12 +737,16 @@ class DashboardPage(QWidget):
         lbl_t.setStyleSheet("font-size: 10px; font-weight: 700; color: #71808E; letter-spacing: 0.6px; border: none;")
         c_lay.addWidget(lbl_t)
 
-        lbl_v = _ElidedCardLabel(default_val, elide_mode=Qt.ElideMiddle)
+        lbl_v = _ElidedCardLabel(
+            default_val, elide_mode=cast(Qt.TextElideMode, Qt.TextElideMode.ElideMiddle)
+        )
         lbl_v.setObjectName(obj_name)
         lbl_v.setStyleSheet("font-size: 13.5px; font-weight: 700; color: #17212D; border: none;")
         c_lay.addWidget(lbl_v)
 
-        lbl_s = _ElidedCardLabel(default_sub, elide_mode=Qt.ElideRight)
+        lbl_s = _ElidedCardLabel(
+            default_sub, elide_mode=cast(Qt.TextElideMode, Qt.TextElideMode.ElideRight)
+        )
         if mono_sub:
             lbl_s.setStyleSheet(
                 "font-family: 'Consolas', 'Cascadia Code', monospace; font-size: 11px; color: #4A5568; border: none;"
@@ -732,8 +762,10 @@ class DashboardPage(QWidget):
     def _build_actions_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
+        scroll.setHorizontalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        )
         scroll.setStyleSheet("background-color: #F3F6F8; border: none;")
 
         container = QWidget()
@@ -780,6 +812,45 @@ class DashboardPage(QWidget):
         layout.addStretch()
         scroll.setWidget(container)
         return scroll
+
+    def set_workspace_mode(self, mode: str):
+        """Scope Dashboard intake, labels, filters, and recent history to 'image', 'pdf', or ''."""
+        mode = (mode or "").strip().lower()
+        if mode not in ("image", "pdf"):
+            mode = ""
+        self._workspace_mode = mode
+
+        if mode == "image":
+            self._intake_hdr.setText("IMAGE EVIDENCE INTAKE")
+            self._rec_lbl.setText("IMAGE EXAMINATION HISTORY")
+            self._intake_tabs.setTabVisible(0, True)
+            self._intake_tabs.setTabVisible(1, False)
+            self._intake_tabs.setCurrentIndex(0)
+            self._filter_btns["PDF"].setVisible(False)
+            self._filter_btns["Images"].setVisible(False)
+            if self._active_filter_type in ("PDF", "Images"):
+                self._active_filter_type = "All"
+                self._filter_btns["All"].setChecked(True)
+        elif mode == "pdf":
+            self._intake_hdr.setText("PDF & DOCUMENT INTAKE")
+            self._rec_lbl.setText("PDF EXAMINATION HISTORY")
+            self._intake_tabs.setTabVisible(0, False)
+            self._intake_tabs.setTabVisible(1, True)
+            self._intake_tabs.setCurrentIndex(1)
+            self._filter_btns["PDF"].setVisible(False)
+            self._filter_btns["Images"].setVisible(False)
+            if self._active_filter_type in ("PDF", "Images"):
+                self._active_filter_type = "All"
+                self._filter_btns["All"].setChecked(True)
+        else:
+            self._intake_hdr.setText("EVIDENCE INTAKE")
+            self._rec_lbl.setText("RECENT EVIDENCE")
+            self._intake_tabs.setTabVisible(0, True)
+            self._intake_tabs.setTabVisible(1, True)
+            self._filter_btns["PDF"].setVisible(True)
+            self._filter_btns["Images"].setVisible(True)
+
+        self._load_recent_table()
 
     # ── Context Updates ───────────────────────────────────────────
 
@@ -862,8 +933,8 @@ class DashboardPage(QWidget):
 
         try:
             db = get_db()
-            recent_rows = db.get_recent_files(limit=20)
-            ev_rows = db.get_dashboard_evidence_rows()
+            recent_rows = db.get_recent_files(limit=20, workspace_kind=self._workspace_mode)
+            ev_rows = db.get_dashboard_evidence_rows(workspace_kind=self._workspace_mode)
             for d in ev_rows:
                 fp = os.path.normpath(d.get("file_path", ""))
                 if fp and fp not in ev_by_path:
@@ -886,6 +957,9 @@ class DashboardPage(QWidget):
             norm_p = os.path.normpath(p)
             if not p or norm_p in seen_paths:
                 return
+            eff_type = (ft or self._guess_ext(p)).upper()
+            if not matches_workspace_kind(eff_type, p, self._workspace_mode):
+                return
             seen_paths.add(norm_p)
 
             ev = ev_by_path.get(norm_p, {})
@@ -900,7 +974,7 @@ class DashboardPage(QWidget):
             all_docs.append({
                 "file_path": p,
                 "file_name": fn or os.path.basename(p),
-                "file_type": (ft or self._guess_ext(p)).upper(),
+                "file_type": eff_type,
                 "file_size": fsize,
                 "page_count": pages,
                 "status": raw_status,
@@ -985,24 +1059,24 @@ class DashboardPage(QWidget):
 
             # 0. Row index
             item_idx = QTableWidgetItem(str(row + 1))
-            item_idx.setTextAlignment(Qt.AlignCenter)
+            item_idx.setTextAlignment(cast(int, Qt.AlignmentFlag.AlignCenter))
             item_idx.setForeground(QColor("#71808E"))
             item_idx.setFont(QFont("Consolas", 9))
-            item_idx.setData(Qt.UserRole, p)
+            item_idx.setData(cast(int, Qt.ItemDataRole.UserRole), p)
             self._table.setItem(row, 0, item_idx)
 
             # 1. Document Name
             item_doc = QTableWidgetItem(f" {doc['file_name']}")
             item_doc.setIcon(get_icon(icon_name, "#229D91", 15))
-            item_doc.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+            item_doc.setFont(QFont("Segoe UI", 9, cast(int, QFont.Weight.DemiBold)))
             item_doc.setToolTip(p)
-            item_doc.setData(Qt.UserRole, p)
+            item_doc.setData(cast(int, Qt.ItemDataRole.UserRole), p)
             self._table.setItem(row, 1, item_doc)
 
             # 2. Type
             item_fmt = QTableWidgetItem(type_label)
-            item_fmt.setTextAlignment(Qt.AlignCenter)
-            item_fmt.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            item_fmt.setTextAlignment(cast(int, Qt.AlignmentFlag.AlignCenter))
+            item_fmt.setFont(QFont("Segoe UI", 8, cast(int, QFont.Weight.Bold)))
             item_fmt.setForeground(QColor("#1B7E74"))
             self._table.setItem(row, 2, item_fmt)
 
@@ -1011,7 +1085,7 @@ class DashboardPage(QWidget):
             pages = max(1, int(doc.get("page_count") or 1))
             sp_str = f"{size_txt} • {pages}p" if is_pdf else size_txt
             item_sp = QTableWidgetItem(sp_str)
-            item_sp.setTextAlignment(Qt.AlignCenter)
+            item_sp.setTextAlignment(cast(int, Qt.AlignmentFlag.AlignCenter))
             item_sp.setFont(QFont("Segoe UI", 9))
             item_sp.setForeground(QColor("#4A5568"))
             self._table.setItem(row, 3, item_sp)
@@ -1039,7 +1113,7 @@ class DashboardPage(QWidget):
             pill_wrap.setStyleSheet("background: transparent;")
             pw_lay = QHBoxLayout(pill_wrap)
             pw_lay.setContentsMargins(4, 4, 4, 4)
-            pw_lay.setAlignment(Qt.AlignCenter)
+            pw_lay.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
 
             pill_lbl = QLabel(pill_text)
             pill_lbl.setToolTip(pill_tip)
@@ -1061,10 +1135,10 @@ class DashboardPage(QWidget):
             aw_lay = QHBoxLayout(act_wrap)
             aw_lay.setContentsMargins(4, 4, 4, 4)
             aw_lay.setSpacing(4)
-            aw_lay.setAlignment(Qt.AlignCenter)
+            aw_lay.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
 
             btn_open = QPushButton("Open")
-            btn_open.setCursor(QCursor(Qt.PointingHandCursor))
+            btn_open.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
             btn_open.setFixedHeight(24)
             btn_open.setStyleSheet("""
                 QPushButton {
@@ -1085,7 +1159,7 @@ class DashboardPage(QWidget):
             btn_open.clicked.connect(lambda _, path_to_open=p: self.document_selected.emit(path_to_open))
 
             btn_inspect = QPushButton("Inspect")
-            btn_inspect.setCursor(QCursor(Qt.PointingHandCursor))
+            btn_inspect.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
             btn_inspect.setFixedHeight(24)
             btn_inspect.setStyleSheet("""
                 QPushButton {
@@ -1113,7 +1187,7 @@ class DashboardPage(QWidget):
     def _on_table_double_clicked(self, row: int, column: int):
         item = self._table.item(row, 0)
         if item:
-            file_path = item.data(Qt.UserRole)
+            file_path = item.data(cast(int, Qt.ItemDataRole.UserRole))
             if file_path:
                 self.document_selected.emit(file_path)
 

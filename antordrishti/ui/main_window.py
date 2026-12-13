@@ -7,10 +7,11 @@ Tab-based document workspace, command palette, case management, and workspace re
 import os
 import logging
 from datetime import datetime
+from typing import cast
 
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QSplitter,
-    QStackedWidget, QTabWidget, QFileDialog, QMessageBox, QApplication,
+    QStackedWidget, QTabWidget, QTabBar, QFileDialog, QMessageBox, QApplication,
     QShortcut, QLabel, QPushButton, QFrame
 )
 from PyQt5.QtCore import Qt, QSize, QTimer
@@ -29,6 +30,8 @@ from ui.status_bar import ForensicStatusBar
 from ui.navigation.navigation_panel import NavigationPanel
 from ui.inspector.inspector_panel import InspectorPanel
 from ui.widgets.app_header import ApplicationHeader
+from ui.widgets.module_launcher import ModuleLauncher
+from ui.widgets.forensic_widgets import TransitionHelper
 
 # Pages
 from ui.pages.dashboard import DashboardPage
@@ -40,6 +43,7 @@ from ui.pages.watermark import WatermarkPage
 from ui.pages.image_forensics import ImageForensicsPage
 from ui.pages.document_forensics import DocumentForensicsPage
 from ui.pages.forgery_detection import ForgeryDetectionPage
+from ui.pages.copy_move_sift_page import CopyMoveSiftPage
 from ui.pages.evidence_manager import EvidenceManagerPage
 from ui.pages.evidence_fusion import EvidenceFusionPage
 from ui.pages.histogram_page import HistogramPage
@@ -85,6 +89,9 @@ class MainWindow(QMainWindow):
         self._current_document = None
         self._open_documents = {}  # path -> tab_index
         self._app_state = get_app_state()
+        self._module_tabs = {}
+        self._module_pages = {"image": NavPage.DOCUMENT_ANALYSIS.value,
+                              "pdf": NavPage.DOCUMENT_ANALYSIS.value}
 
         # Build UI
         self._build_ui()
@@ -128,7 +135,9 @@ class MainWindow(QMainWindow):
         central_layout.addWidget(self._app_header)
 
         # Main splitter (with visible, draggable handles)
-        self._main_splitter = QSplitter(Qt.Horizontal)
+        self._main_splitter = QSplitter(
+            cast(Qt.Orientation, Qt.Orientation.Horizontal)
+        )
         self._main_splitter.setHandleWidth(5)
         self._main_splitter.setChildrenCollapsible(True)
         self._main_splitter.setStyleSheet("""
@@ -156,6 +165,7 @@ class MainWindow(QMainWindow):
         self._tab_widget.setTabsClosable(True)
         self._tab_widget.setMovable(True)
         self._tab_widget.setDocumentMode(True)
+        self._tab_widget.setIconSize(QSize(15, 15))
         self._tab_widget.tabCloseRequested.connect(self._on_tab_close)
         self._tab_widget.currentChanged.connect(self._on_tab_changed)
         self._tab_widget.setStyleSheet(f"""
@@ -163,55 +173,90 @@ class MainWindow(QMainWindow):
                 border: none;
                 background-color: {Colors.BACKGROUND};
             }}
+            QTabWidget::tab-bar {{
+                left: 8px;
+            }}
+            QTabBar {{
+                background-color: #EDF2F7;
+                border-bottom: 1px solid #DCE3E8;
+            }}
             QTabBar::tab {{
-                background-color: #FFFFFF;
-                border: 1px solid #DCE3E8;
-                border-bottom: none;
-                padding: 7px 18px;
-                margin-right: 3px;
+                background-color: rgba(255, 255, 255, 0.72);
+                border: 1px solid rgba(220, 227, 232, 0.85);
+                padding: 7px 14px;
+                margin: 4px 3px;
                 font-size: 12px;
+                font-weight: 500;
                 color: {Colors.TEXT_SECONDARY};
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                min-width: 90px;
+                border-radius: 7px;
+                min-width: 100px;
                 max-width: 240px;
             }}
             QTabBar::tab:selected {{
-                background-color: #F3F6F8;
+                background-color: rgba(255, 255, 255, 0.98);
                 color: {Colors.TEXT_PRIMARY};
                 font-weight: 600;
+                border: 1px solid #B8E2DE;
                 border-bottom: 2.5px solid #229D91;
             }}
             QTabBar::tab:hover:!selected {{
-                background-color: #F8FAFC;
+                background-color: rgba(232, 245, 244, 0.78);
+                border-color: rgba(184, 226, 222, 0.9);
                 color: {Colors.TEXT_PRIMARY};
             }}
             QTabBar::close-button {{
-                image: none;
                 subcontrol-position: right;
                 padding: 2px;
-                margin-left: 4px;
+                margin-left: 6px;
+                border-radius: 4px;
             }}
             QTabBar::close-button:hover {{
-                background-color: #FEF2F2;
-                border-radius: 3px;
+                background-color: #FEE2E2;
             }}
         """)
+        self._module_launcher = ModuleLauncher()
+        self._module_launcher.module_selected.connect(self._open_module_workspace)
+        self._tab_widget.addTab(
+            self._module_launcher,
+            get_icon(Icons.DASHBOARD, "#229D91"),
+            "Module Launcher",
+        )
+        self._tab_widget.tabBar().setTabButton(
+            0,
+            cast(QTabBar.ButtonPosition, QTabBar.ButtonPosition.RightSide),
+            cast(QWidget, None),
+        )
+
+        plus_button = QPushButton()
+        plus_button.setIcon(get_icon("mdi.plus", "#1B7E74", 16))
+        plus_button.setIconSize(QSize(16, 16))
+        plus_button.setFixedSize(30, 28)
+        plus_button.setToolTip("Open module launcher")
+        plus_button.setCursor(
+            QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor))
+        )
+        plus_button.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(255, 255, 255, 0.85);
+                border: 1px solid #DCE3E8;
+                border-radius: 7px;
+                margin-right: 6px;
+                padding: 0px;
+            }
+            QPushButton:hover {
+                background-color: #E8F5F4;
+                border-color: #229D91;
+            }
+        """)
+        plus_button.clicked.connect(self._show_module_launcher)
+        self._tab_widget.setCornerWidget(
+            plus_button, cast(Qt.Corner, Qt.Corner.TopRightCorner)
+        )
 
         # Build pages in stacked widget (for non-document pages)
         self._workspace = QStackedWidget()
         self._workspace.setStyleSheet(f"background-color: {Colors.BACKGROUND};")
         self._build_pages()
-
-        # Add dashboard as permanent first tab
-        dashboard_idx = self._pages.get(NavPage.DASHBOARD.value, 0)
-        dashboard_widget = self._workspace.widget(dashboard_idx)
-        # We need to reparent it from stacked widget to tab widget
-        # Instead, we put the stacked widget inside the tab widget's first tab
-        self._tab_widget.addTab(self._workspace, "Dashboard")
-
-        # Make first tab (Dashboard) not closeable
-        self._tab_widget.tabBar().setTabButton(0, self._tab_widget.tabBar().ButtonPosition.RightSide, None)
 
         workspace_layout.addWidget(self._tab_widget, 1)
         self._main_splitter.addWidget(workspace_container)
@@ -244,6 +289,7 @@ class MainWindow(QMainWindow):
             (NavPage.OCR, OCRPage),
             (NavPage.WATERMARK, WatermarkPage),
             (NavPage.FORGERY_DETECTION, ForgeryDetectionPage),
+            (NavPage.COPY_MOVE_SIFT, CopyMoveSiftPage),
             (NavPage.HISTOGRAM, HistogramPage),
             (NavPage.EVIDENCE_MANAGER, EvidenceManagerPage),
             (NavPage.EVIDENCE_FUSION, EvidenceFusionPage),
@@ -344,9 +390,7 @@ class MainWindow(QMainWindow):
         )
 
         # Document viewer signals in DocumentAnalysisPage
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
+        doc_page = self._doc_analysis_page()
         doc_page.document_viewer.document_loaded.connect(self._on_document_loaded)
         doc_page.document_viewer.zoom_changed.connect(
             lambda z: self._status_bar.set_zoom(z)
@@ -376,17 +420,28 @@ class MainWindow(QMainWindow):
         if hasattr(ocr_page, "document_import_requested"):
             ocr_page.document_import_requested.connect(self._load_document)
 
+        forgery_idx = self._pages.get(NavPage.FORGERY_DETECTION.value)
+        if forgery_idx is not None:
+            forgery_page = self._workspace.widget(forgery_idx)
+            if hasattr(forgery_page, "open_sift_requested"):
+                forgery_page.open_sift_requested.connect(
+                    lambda: self._switch_page(NavPage.COPY_MOVE_SIFT.value)
+                )
+
         self._app_state.context_changed.connect(self._on_context_changed)
 
     # ── Tab Management ───────────────────────────────────────
 
     def _on_tab_close(self, index: int):
-        """Close a tab (except Dashboard at index 0)."""
+        """Close a workspace tab; the Module Launcher tab remains permanent."""
         if index == 0:
-            return  # Dashboard is permanent
+            return
 
         widget = self._tab_widget.widget(index)
         tab_text = self._tab_widget.tabText(index)
+        module = getattr(widget, "_module_id", "")
+        if module:
+            self._module_tabs.pop(module, None)
         self._tab_widget.removeTab(index)
 
         # Remove from open documents tracking
@@ -417,12 +472,137 @@ class MainWindow(QMainWindow):
             current = self._tab_widget.currentIndex()
             self._tab_widget.setCurrentIndex((current - 1) % count)
 
+    def _apply_workspace_mode_to_pages(self, module: str) -> None:
+        """Inform mode-aware pages which workspace ('image', 'pdf', or '') is active."""
+        self._nav_panel.set_module_mode(module)
+        if not hasattr(self, "_pages"):
+            return
+        for page_name in (
+            NavPage.DASHBOARD.value,
+            NavPage.EVIDENCE_MANAGER.value,
+            NavPage.METADATA.value,
+            NavPage.REPORT_GENERATOR.value,
+            NavPage.IMAGE_FORENSICS.value,
+            NavPage.DOCUMENT_FORENSICS.value,
+        ):
+            idx = self._pages.get(page_name)
+            if idx is not None:
+                page = self._workspace.widget(idx)
+                if hasattr(page, "set_workspace_mode"):
+                    try:
+                        page.set_workspace_mode(module)
+                    except Exception as e:
+                        logger.debug(f"Workspace mode update skipped for {page_name}: {e}")
+
     def _on_tab_changed(self, index: int):
-        """Handle tab selection change."""
+        """Handle tab selection change and restore workspace-isolated state."""
         if index == 0:
-            # Dashboard tab — show the dashboard page in stacked widget
-            dashboard_idx = self._pages.get(NavPage.DASHBOARD.value, 0)
-            self._workspace.setCurrentIndex(dashboard_idx)
+            self._apply_workspace_mode_to_pages("")
+            self._app_state.activate_workspace("")
+            TransitionHelper.fade_rise(self._module_launcher)
+            return
+
+        widget = self._tab_widget.widget(index)
+        module = getattr(widget, "_module_id", "")
+        if not module:
+            return
+
+        layout = widget.layout()
+        if layout is not None and self._workspace.parent() is not widget:
+            layout.addWidget(self._workspace)
+
+        self._apply_workspace_mode_to_pages(module)
+        page_name = self._module_pages.get(
+            module,
+            NavPage.DOCUMENT_FORENSICS.value if module == "pdf" else NavPage.DOCUMENT_ANALYSIS.value,
+        )
+        idx = self._pages.get(page_name)
+        if idx is not None:
+            self._workspace.setCurrentIndex(idx)
+            self._nav_panel.select_page(page_name)
+            curr_page = self._workspace.widget(idx)
+            if curr_page is not None:
+                TransitionHelper.fade_rise(curr_page)
+
+        # Restore retained workspace context without overwriting the other workspace's pages
+        self._app_state.activate_workspace(module)
+
+        if module in ("pdf", "image"):
+            df_idx = self._pages.get(NavPage.DOCUMENT_FORENSICS.value)
+            if df_idx is not None:
+                doc_forensics = self._workspace.widget(df_idx)
+                if hasattr(doc_forensics, "_module_selector"):
+                    doc_forensics._module_selector.set_module(module)
+
+    def _show_module_launcher(self):
+        """Return focus to the module launcher."""
+        self._tab_widget.setCurrentIndex(0)
+
+    def _open_module_workspace(self, module: str):
+        """Open or activate an Image or PDF module workspace tab."""
+        module = (module or "").lower()
+        if module not in ("image", "pdf"):
+            return
+
+        if module == "pdf":
+            self._module_pages[module] = NavPage.DOCUMENT_FORENSICS.value
+        else:
+            self._module_pages[module] = NavPage.DOCUMENT_ANALYSIS.value
+
+        existing = self._module_tabs.get(module)
+        if existing is not None:
+            self._tab_widget.setCurrentWidget(existing)
+            self._on_tab_changed(self._tab_widget.indexOf(existing))
+            return
+
+        container = QWidget()
+        container.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )
+        container.setStyleSheet("background-color: #F3F6F8;")
+        container._module_id = module
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._workspace)
+
+        title = "Image Forensics" if module == "image" else "PDF Forensics"
+        tab_icon = (
+            get_icon(Icons.IMAGE_FORENSICS, "#229D91")
+            if module == "image"
+            else get_icon(Icons.DOCUMENT, "#1A73B5")
+        )
+        index = self._tab_widget.addTab(container, tab_icon, title)
+        self._tab_widget.setTabToolTip(index, f"module:{module}")
+        close_btn = QPushButton()
+        close_btn.setIcon(get_icon("mdi.close", "#64748B", 13))
+        close_btn.setIconSize(QSize(13, 13))
+        close_btn.setFixedSize(18, 18)
+        close_btn.setToolTip(f"Close {title}")
+        close_btn.setCursor(
+            QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor))
+        )
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: transparent;
+                border: none;
+                border-radius: 4px;
+                padding: 0px;
+            }
+            QPushButton:hover {
+                background-color: #FEE2E2;
+            }
+        """)
+        close_btn.clicked.connect(
+            lambda _checked=False, w=container: self._on_tab_close(self._tab_widget.indexOf(w))
+        )
+        self._tab_widget.tabBar().setTabButton(
+            index,
+            cast(QTabBar.ButtonPosition, QTabBar.ButtonPosition.RightSide),
+            close_btn,
+        )
+        self._module_tabs[module] = container
+        self._tab_widget.setCurrentIndex(index)
 
     def _open_document_tab(self, path: str, title: str) -> int:
         """Open a document in a new tab or switch to existing tab."""
@@ -467,15 +647,20 @@ class MainWindow(QMainWindow):
         idx = self._pages.get(page_name)
         if idx is not None:
             self._workspace.setCurrentIndex(idx)
-            # Make sure we're on the Dashboard tab (tab 0 = stacked widget)
-            self._tab_widget.setCurrentIndex(0)
-            # Synchronize document with ELA if switching to ELA page
-            if page_name == NavPage.ELA.value and self._current_document:
-                ela_page: ELAPage = self._workspace.widget(idx)
+            target_widget = self._workspace.widget(idx)
+            if target_widget is not None:
+                TransitionHelper.fade_rise(target_widget)
+            current_widget = self._tab_widget.currentWidget()
+            module = getattr(current_widget, "_module_id", "")
+            if module:
+                self._module_pages[module] = page_name
+            # Synchronize document with ELA if switching to ELA page (image workspace only)
+            if page_name == NavPage.ELA.value and self._current_document and module != "pdf":
+                ela_page = cast(ELAPage, self._workspace.widget(idx))
                 if not ela_page.viewer.get_current_image():
                     ela_page.load_document(self._current_document.file_path)
-            # Synchronize document with OCR page if switching to OCR
-            if page_name == NavPage.OCR.value and self._current_document:
+            # Synchronize document with OCR page if switching to OCR (PDF workspace)
+            if page_name == NavPage.OCR.value and self._current_document and module != "image":
                 ocr_page = self._workspace.widget(idx)
                 if hasattr(ocr_page, "set_current_context"):
                     ocr_page.set_current_context(self._app_state.context)
@@ -486,8 +671,14 @@ class MainWindow(QMainWindow):
         idx = self._pages.get(page_name)
         if idx is not None:
             self._workspace.setCurrentIndex(idx)
-            self._tab_widget.setCurrentIndex(0)
+            target_widget = self._workspace.widget(idx)
+            if target_widget is not None:
+                TransitionHelper.fade_rise(target_widget)
             self._nav_panel.select_page(page_name)
+            current_widget = self._tab_widget.currentWidget()
+            module = getattr(current_widget, "_module_id", "")
+            if module:
+                self._module_pages[module] = page_name
 
     # ── File Operations ──────────────────────────────────────
 
@@ -553,19 +744,27 @@ class MainWindow(QMainWindow):
             self._current_evidence = evidence
             self._current_document = doc
 
-            # Switch to document analysis
-            self._switch_page(NavPage.DOCUMENT_ANALYSIS.value)
+            file_type = (getattr(doc, "file_type", "") or "").upper()
+            module = "pdf" if file_type == "PDF" or path.lower().endswith(".pdf") else "image"
+            self._open_module_workspace(module)
 
-            # Load in viewer using already-parsed doc (no duplicate hash/load)
-            doc_page: DocumentAnalysisPage = self._workspace.widget(
-                self._pages[NavPage.DOCUMENT_ANALYSIS.value]
+            # Route the active evidence strictly to the matching workspace
+            target_page = (
+                NavPage.DOCUMENT_FORENSICS.value
+                if module == "pdf"
+                else NavPage.DOCUMENT_ANALYSIS.value
             )
-            doc_page.document_viewer.load_file(path, document=doc, emit_signal=False)
+            self._switch_page(target_page)
+
+            # Load into DocumentAnalysisPage viewer ONLY for images so PDF loads never wipe active image state
+            if module == "image":
+                doc_page = self._doc_analysis_page()
+                doc_page.document_viewer.load_file(path, document=doc, emit_signal=False)
 
             # Update inspector
             self._inspector.update_document(doc)
 
-            # Emits context_changed -> _on_context_changed (syncs header, status bar, & all pages once)
+            # Emits context_changed -> _on_context_changed (syncs header, status bar, & workspace-scoped pages)
             self._app_state.set_current_context(case, evidence, doc)
 
             # Update status bar
@@ -788,9 +987,34 @@ class MainWindow(QMainWindow):
             doc.metadata_record["integrity"]["matches_expected"] = True
         return evidence
 
+    _IMAGE_ONLY_PAGES = {
+        NavPage.DOCUMENT_ANALYSIS.value,
+        NavPage.IMAGE_FORENSICS.value,
+        NavPage.ELA.value,
+        NavPage.HISTOGRAM.value,
+        NavPage.WATERMARK.value,
+        NavPage.FORGERY_DETECTION.value,
+        NavPage.NOISE_ANALYSIS.value,
+    }
+    _PDF_ONLY_PAGES = {
+        NavPage.DOCUMENT_FORENSICS.value,
+        NavPage.OCR.value,
+    }
+
     def _sync_context_to_pages(self, context: CurrentDocumentContext):
-        """Push the current evidence/document to modules that can use it."""
+        """Push the current evidence/document only to workspace-appropriate pages."""
+        kind = (
+            getattr(context, "workspace_kind", "")
+            or self._app_state.active_workspace_kind
+            or ""
+        ).lower()
         for page_name, idx in self._pages.items():
+            # Enforce strict workspace isolation: never let PDF updates overwrite Image pages or vice-versa
+            if kind == "pdf" and page_name in self._IMAGE_ONLY_PAGES:
+                continue
+            if kind == "image" and page_name in self._PDF_ONLY_PAGES:
+                continue
+
             page = self._workspace.widget(idx)
             if hasattr(page, "set_current_context"):
                 try:
@@ -804,11 +1028,16 @@ class MainWindow(QMainWindow):
                     pass
 
     def _on_context_changed(self, context: CurrentDocumentContext):
-        """Update ordered header ribbon, status bar, and pages from shared state."""
-        self._sync_context_to_pages(context)
+        """Update ordered header ribbon, inspector, status bar, and scoped pages."""
         evidence = context.evidence
         doc = context.document
         case = context.case
+        self._current_case = case
+        self._current_evidence = evidence
+        self._current_document = doc
+
+        self._sync_context_to_pages(context)
+        self._inspector.update_document(doc)
 
         if hasattr(self, "_app_header"):
             self._app_header.update_context(case, evidence, doc)
@@ -835,13 +1064,16 @@ class MainWindow(QMainWindow):
     def _on_close_document(self):
         """Close the active document while preserving the current case."""
         if self._current_evidence and self._current_evidence.status == "Pending":
+            _yes = cast(QMessageBox.StandardButton, QMessageBox.StandardButton.Yes)
+            _no = cast(QMessageBox.StandardButton, QMessageBox.StandardButton.No)
             reply = QMessageBox.question(
                 self, "Unsaved Evidence",
                 "This document has not been explicitly saved to the case.\n\n"
                 "Closing it will clear the active workspace. Do you want to proceed?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+                cast(QMessageBox.StandardButtons, cast(int, _yes) | cast(int, _no)),
+                _no,
             )
-            if reply == QMessageBox.No:
+            if reply == _no:
                 return
 
         try:
@@ -856,38 +1088,44 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+        kind = self._app_state.active_workspace_kind
         self._current_document = None
         self._current_evidence = None
         self._inspector.update_document(None)
-        ocr_page = self._workspace.widget(self._pages[NavPage.OCR.value])
-        if hasattr(ocr_page, "reset_workspace"):
-            ocr_page.reset_workspace(clear_document=True)
-        doc_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value])
-        if hasattr(doc_page, "clear_workspace"):
-            doc_page.clear_workspace()
-        self._app_state.clear_document(keep_case=True)
+
+        if kind != "image":
+            ocr_page = self._workspace.widget(self._pages[NavPage.OCR.value])
+            if hasattr(ocr_page, "reset_workspace"):
+                ocr_page.reset_workspace(clear_document=True)
+            df_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_FORENSICS.value])
+            if hasattr(df_page, "set_current_context"):
+                df_page.set_current_context(CurrentDocumentContext(case=self._current_case, workspace_kind="pdf"))
+
+        if kind != "pdf":
+            doc_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value])
+            if hasattr(doc_page, "clear_workspace"):
+                doc_page.clear_workspace()
+
+        self._app_state.clear_document(keep_case=True, workspace_kind=kind)
         if hasattr(self, "_app_header"):
             self._app_header.update_context(self._current_case, None, None)
-        self._inspector.update_document(None)
         self._status_bar.set_evidence("")
         self._status_bar.set_document("")
         self._status_bar.set_page(0, 0)
         self._status_bar.set_integrity("")
-        ocr_page = self._workspace.widget(self._pages[NavPage.OCR.value])
-        if hasattr(ocr_page, "reset_workspace"):
-            ocr_page.reset_workspace(clear_document=True)
-
-        doc_page = self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value])
-        if hasattr(doc_page, "clear_workspace"):
-            doc_page.clear_workspace()
 
         self.statusBar().showMessage("Current document closed. Case remains open.", 3000)
 
+    def _doc_analysis_page(self) -> DocumentAnalysisPage:
+        """Return the DocumentAnalysisPage instance from the workspace stack."""
+        return cast(
+            DocumentAnalysisPage,
+            self._workspace.widget(self._pages[NavPage.DOCUMENT_ANALYSIS.value]),
+        )
+
     def _on_save_processed(self):
         """Save the current working copy/processed image to a user-specified path."""
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
+        doc_page = self._doc_analysis_page()
         img = doc_page.get_processed_image()
         if not img or img.isNull():
             QMessageBox.information(
@@ -941,10 +1179,7 @@ class MainWindow(QMainWindow):
 
     def _on_reset_processing(self):
         """Reset processing on the active document analysis page."""
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
-        doc_page.reset_processing()
+        self._doc_analysis_page().reset_processing()
         self.statusBar().showMessage("Processing reset to original evidence.", 3000)
 
     # ── Case Operations ──────────────────────────────────────
@@ -1010,15 +1245,17 @@ class MainWindow(QMainWindow):
 
     def _on_new_workspace(self):
         """Clear current document and processing state without deleting the case."""
+        _yes = cast(QMessageBox.StandardButton, QMessageBox.StandardButton.Yes)
+        _no = cast(QMessageBox.StandardButton, QMessageBox.StandardButton.No)
         reply = QMessageBox.question(
             self, "New Workspace",
             "This will clear the active document, working image, and OCR results.\n"
             "The current case remains saved in the database.\n\n"
             "Continue?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
+            cast(QMessageBox.StandardButtons, cast(int, _yes) | cast(int, _no)),
+            _no,
         )
-        if reply != QMessageBox.Yes:
+        if reply != _yes:
             return
 
         # Close all document tabs (except Dashboard)
@@ -1170,28 +1407,16 @@ class MainWindow(QMainWindow):
     # ── View Operations ──────────────────────────────────────
 
     def _on_zoom_in(self):
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
-        doc_page.document_viewer._view.zoom_in()
+        self._doc_analysis_page().document_viewer.zoom_in()
 
     def _on_zoom_out(self):
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
-        doc_page.document_viewer._view.zoom_out()
+        self._doc_analysis_page().document_viewer.zoom_out()
 
     def _on_zoom_fit(self):
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
-        doc_page.document_viewer._view.fit_to_window()
+        self._doc_analysis_page().document_viewer.fit_to_window()
 
     def _on_zoom_actual(self):
-        doc_page: DocumentAnalysisPage = self._workspace.widget(
-            self._pages[NavPage.DOCUMENT_ANALYSIS.value]
-        )
-        doc_page.document_viewer._view.zoom_to_actual()
+        self._doc_analysis_page().document_viewer.zoom_to_actual()
 
     def _on_fullscreen(self):
         if self.isFullScreen():
@@ -1258,6 +1483,8 @@ class MainWindow(QMainWindow):
                         lambda: self._switch_page(NavPage.WATERMARK.value)),
             CommandItem("Forgery Detection", "Navigation", Icons.FORGERY, "",
                         lambda: self._switch_page(NavPage.FORGERY_DETECTION.value)),
+            CommandItem("Copy-Move Forgery Detection (SIFT)", "Analysis", Icons.FORGERY, "",
+                        lambda: self._switch_page(NavPage.COPY_MOVE_SIFT.value)),
             CommandItem("Evidence Manager", "Navigation", Icons.EVIDENCE, "",
                         lambda: self._switch_page(NavPage.EVIDENCE_MANAGER.value)),
             CommandItem("Evidence Fusion", "Navigation", Icons.ANALYSIS, "",
@@ -1360,6 +1587,8 @@ class MainWindow(QMainWindow):
                     continue
                 if hasattr(pg, "shutdown_workers"):
                     pg.shutdown_workers(timeout_ms=2000)
+                if hasattr(pg, "shutdown_worker"):
+                    pg.shutdown_worker()
                 if hasattr(pg, "_doc_exam_widget") and hasattr(pg._doc_exam_widget, "shutdown_workers"):
                     pg._doc_exam_widget.shutdown_workers(timeout_ms=2000)
                 if hasattr(pg, "_image_exam_widget") and hasattr(pg._image_exam_widget, "shutdown_workers"):

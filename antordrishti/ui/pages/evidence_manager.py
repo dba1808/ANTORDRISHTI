@@ -13,6 +13,7 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 
 from app.theme import Colors, Spacing
+from app.constants import IMAGE_FILTER, PDF_FILTER
 from ui.widgets.common import SectionLabel, ActionButton, Separator
 from services.db_service import get_db
 from models.evidence_model import EvidenceModel
@@ -25,6 +26,7 @@ class EvidenceManagerPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._current_case_id = ""
+        self._workspace_mode = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -41,6 +43,7 @@ class EvidenceManagerPage(QWidget):
         tb.setContentsMargins(Spacing.LG, 0, Spacing.LG, 0)
         t = QLabel("Evidence Management")
         t.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {Colors.TEXT_PRIMARY};")
+        self._title_lbl = t
         tb.addWidget(t)
         
         tb.addSpacing(12)
@@ -144,6 +147,21 @@ class EvidenceManagerPage(QWidget):
         self._timer.timeout.connect(self._check_case_update)
         self._timer.start(2000)
 
+    def set_workspace_mode(self, mode: str):
+        """Scope evidence list and intake filters strictly to 'image', 'pdf', or ''."""
+        mode = (mode or "").strip().lower()
+        if mode not in ("image", "pdf"):
+            mode = ""
+        if self._workspace_mode != mode:
+            self._workspace_mode = mode
+            if mode == "image":
+                self._title_lbl.setText("Image Evidence Management")
+            elif mode == "pdf":
+                self._title_lbl.setText("PDF Evidence Management")
+            else:
+                self._title_lbl.setText("Evidence Management")
+            self._load_data()
+
     def set_current_context(self, context):
         """Update Evidence Manager when shared case or document changes."""
         case_id = context.case.case_id if context and context.case else ""
@@ -194,7 +212,9 @@ class EvidenceManagerPage(QWidget):
             return
 
         db = get_db()
-        items = db.get_evidence_for_case(self._current_case_id)
+        items = db.get_evidence_for_case(
+            self._current_case_id, workspace_kind=self._workspace_mode
+        )
         
         self._table.setRowCount(len(items))
         for row, item in enumerate(items):
@@ -224,9 +244,15 @@ class EvidenceManagerPage(QWidget):
             QMessageBox.warning(self, "No Case", "Please create or open a case first.")
             return
 
+        if self._workspace_mode == "image":
+            file_filter = f"{IMAGE_FILTER};;All Files (*.*)"
+        elif self._workspace_mode == "pdf":
+            file_filter = f"{PDF_FILTER};;All Files (*.*)"
+        else:
+            file_filter = "Supported Files (*.jpg *.jpeg *.png *.tiff *.tif *.bmp *.pdf);;All Files (*.*)"
+
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Select Evidence Files", "",
-            "Supported Files (*.jpg *.jpeg *.png *.tiff *.tif *.bmp *.pdf);;All Files (*.*)"
+            self, "Select Evidence Files", "", file_filter
         )
         
         if not files:

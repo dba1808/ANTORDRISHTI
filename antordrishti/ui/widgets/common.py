@@ -4,7 +4,7 @@ Collapsible section, status indicator, labeled slider, info row, document dropzo
 Light forensic workstation theme with clean soft containers and restrained gold accents.
 """
 
-from typing import Optional
+from typing import Optional, cast
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLayout, QLabel, QPushButton,
@@ -166,19 +166,19 @@ class LabeledSlider(QWidget):
 
         self._value_label = QLabel(str(default))
         self._value_label.setStyleSheet("font-size: 12px; color: #229D91; font-weight: 600;")
-        self._value_label.setAlignment(Qt.AlignRight)
+        self._value_label.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignRight))
 
         top.addWidget(self._label)
         top.addWidget(self._value_label)
         layout.addLayout(top)
 
         # Slider with clean styling
-        self._slider = QSlider(Qt.Horizontal)
+        self._slider = QSlider(cast(Qt.Orientation, Qt.Orientation.Horizontal))
         self._slider.setMinimum(min_val)
         self._slider.setMaximum(max_val)
         self._slider.setValue(default)
         self._slider.setFixedHeight(24)
-        self._slider.setCursor(QCursor(Qt.PointingHandCursor))
+        self._slider.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self._slider.valueChanged.connect(self._on_change)
         layout.addWidget(self._slider)
 
@@ -247,7 +247,7 @@ class Separator(QFrame):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.HLine)
+        self.setFrameShape(cast(QFrame.Shape, QFrame.Shape.HLine))
         self.setStyleSheet("background-color: #E8EEF3; max-height: 1px; margin: 4px 0px; border: none;")
 
 
@@ -258,8 +258,11 @@ class ActionButton(QPushButton):
                  gold: bool = False, danger: bool = False, parent: Optional[QWidget] = None):
         super().__init__(text, parent)
         self.setFixedHeight(34)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
+        self.setSizePolicy(
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Expanding),
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Fixed),
+        )
 
         if primary:
             self.setProperty("primary", "true")
@@ -349,9 +352,9 @@ class DocumentTypeCard(QFrame):
     def __init__(self, title: str, description: str, formats: str, icon_name: str, parent=None):
         super().__init__(parent)
         self._icon_name = icon_name
-        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self.setFixedHeight(90)
-        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True)
         self._hovered = False
 
         self.setStyleSheet("""
@@ -373,7 +376,7 @@ class DocumentTypeCard(QFrame):
         # ── Left: icon in a tinted circle ──────────────────────
         icon_wrap = QLabel()
         icon_wrap.setFixedSize(48, 48)
-        icon_wrap.setAlignment(Qt.AlignCenter)
+        icon_wrap.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         icon_wrap.setStyleSheet("""
             background-color: #EAF4F3;
             border-radius: 24px;
@@ -416,7 +419,7 @@ class DocumentTypeCard(QFrame):
         # ── Right: arrow ───────────────────────────────────────
         arrow = QLabel("›")
         arrow.setStyleSheet("font-size: 22px; color: #C5D1DA; font-weight: 300;")
-        arrow.setAlignment(Qt.AlignCenter)
+        arrow.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         row.addWidget(arrow)
 
     def mousePressEvent(self, event):
@@ -453,14 +456,14 @@ class DocumentDropZoneWidget(QWidget):
         """)
 
         main_layout = QVBoxLayout(self)
-        main_layout.setAlignment(Qt.AlignCenter)
+        main_layout.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         main_layout.setContentsMargins(30, 30, 30, 30)
 
         self.drop_area = QFrame()
         self.drop_area.setObjectName("DropArea")
         self.drop_area.setMinimumSize(520, 280)
         drop_layout = QVBoxLayout(self.drop_area)
-        drop_layout.setAlignment(Qt.AlignCenter)
+        drop_layout.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         drop_layout.setSpacing(16)
 
         # Header Title
@@ -469,19 +472,19 @@ class DocumentDropZoneWidget(QWidget):
 
         main_title = QLabel("OPEN EVIDENCE DOCUMENT")
         main_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #0F172A; letter-spacing: 0.5px;")
-        main_title.setAlignment(Qt.AlignCenter)
+        main_title.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         title_box.addWidget(main_title)
 
         sub_title = QLabel("Drag & drop an image or PDF, or browse files to begin examination.")
         sub_title.setStyleSheet("font-size: 12px; color: #64748B; font-weight: 400;")
-        sub_title.setAlignment(Qt.AlignCenter)
+        sub_title.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         title_box.addWidget(sub_title)
 
         drop_layout.addLayout(title_box)
 
         # Browse Button
         self.btn_browse = QPushButton("Browse Files")
-        self.btn_browse.setCursor(QCursor(Qt.PointingHandCursor))
+        self.btn_browse.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self.btn_browse.setFixedSize(140, 34)
         self.btn_browse.setStyleSheet("""
             QPushButton {
@@ -500,7 +503,7 @@ class DocumentDropZoneWidget(QWidget):
         self.btn_browse.clicked.connect(self._on_browse_clicked)
 
         btn_layout = QHBoxLayout()
-        btn_layout.setAlignment(Qt.AlignCenter)
+        btn_layout.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         btn_layout.addWidget(self.btn_browse)
         drop_layout.addLayout(btn_layout)
 
@@ -564,7 +567,7 @@ class EmptyStateWidget(QWidget):
         self.setStyleSheet("background-color: #F8FAFC;")
 
         layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignCenter)
+        layout.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         layout.setSpacing(Spacing.MD)
 
         if icon_name:
@@ -572,20 +575,20 @@ class EmptyStateWidget(QWidget):
             icon_label.setPixmap(
                 get_icon(icon_name, "#94A3B8", 40).pixmap(QSize(40, 40))
             )
-            icon_label.setAlignment(Qt.AlignCenter)
+            icon_label.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
             layout.addWidget(icon_label)
 
         title_label = QLabel(title)
         title_label.setStyleSheet(
             "font-size: 15px; font-weight: 700; color: #0F172A;"
         )
-        title_label.setAlignment(Qt.AlignCenter)
+        title_label.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
         layout.addWidget(title_label)
 
         if message:
             msg_label = QLabel(message)
             msg_label.setStyleSheet("font-size: 12px; color: #64748B;")
-            msg_label.setAlignment(Qt.AlignCenter)
+            msg_label.setAlignment(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignCenter))
             msg_label.setWordWrap(True)
             layout.addWidget(msg_label)
 

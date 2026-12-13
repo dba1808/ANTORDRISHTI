@@ -6,7 +6,7 @@ page rendering, and thumbnail generation.
 
 import os
 import logging
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, cast
 
 import numpy as np
 
@@ -223,7 +223,13 @@ def render_thumbnail(file_path: str, page_num: int = 0,
             scale = thumb_width / max(1.0, rect.width)
             mat = fitz.Matrix(scale, scale)
             pix = page.get_pixmap(matrix=mat, alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888)
+            img = QImage(
+                pix.samples,
+                pix.width,
+                pix.height,
+                pix.stride,
+                cast(QImage.Format, QImage.Format.Format_RGB888),
+            )
             return img.copy()
         except Exception:
             return None
@@ -252,14 +258,24 @@ def _render_image(file_path: str, page_num: int = 0) -> Optional[QImage]:
                     pil_img.seek(page_num)
                 pil_img = pil_img.convert("RGBA")
                 data = pil_img.tobytes("raw", "RGBA")
-                return QImage(data, pil_img.size[0], pil_img.size[1], QImage.Format_RGBA8888).copy()
+                return QImage(
+                    data,
+                    pil_img.size[0],
+                    pil_img.size[1],
+                    cast(QImage.Format, QImage.Format.Format_RGBA8888),
+                ).copy()
 
         img = QImage(file_path)
         if img.isNull():
             with Image.open(file_path) as pil_img:
                 pil_img = pil_img.convert("RGBA")
                 data = pil_img.tobytes("raw", "RGBA")
-                return QImage(data, pil_img.size[0], pil_img.size[1], QImage.Format_RGBA8888).copy()
+                return QImage(
+                    data,
+                    pil_img.size[0],
+                    pil_img.size[1],
+                    cast(QImage.Format, QImage.Format.Format_RGBA8888),
+                ).copy()
         return img
     except Exception as e:
         logger.error(f"Failed to render image '{file_path}': {e}")
@@ -281,8 +297,11 @@ def _render_pdf_page(file_path: str, page_num: int = 0,
         mat = fitz.Matrix(scale, scale)
         pix = page.get_pixmap(matrix=mat, alpha=False)
         img = QImage(
-            pix.samples, pix.width, pix.height,
-            pix.stride, QImage.Format_RGB888
+            pix.samples,
+            pix.width,
+            pix.height,
+            pix.stride,
+            cast(QImage.Format, QImage.Format.Format_RGB888),
         )
         return img.copy()
     except Exception as e:
@@ -355,15 +374,16 @@ def classify_pdf_page(file_path: str, page_num: int = 0) -> Dict[str, Any]:
 
         # Extract native word boxes (x0, y0, x1, y1, word)
         word_boxes = []
-        for w in words_data:
-            if len(w) >= 5:
-                x0, y0, x1, y1, word_str = w[0], w[1], w[2], w[3], w[4]
-                word_boxes.append({
-                    "text": str(word_str),
-                    "box": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
-                    "confidence": 100.0,  # Native digital text has 100% digital fidelity
-                    "engine": "Native PDF Text",
-                })
+        if isinstance(words_data, list):
+            for w in words_data:
+                if isinstance(w, (tuple, list)) and len(w) >= 5:
+                    x0, y0, x1, y1, word_str = float(w[0]), float(w[1]), float(w[2]), float(w[3]), w[4]
+                    word_boxes.append({
+                        "text": str(word_str),
+                        "box": (int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
+                        "confidence": 100.0,  # Native digital text has 100% digital fidelity
+                        "engine": "Native PDF Text",
+                    })
 
         # 2. Embedded image inspection and bounding boxes
         images = page.get_images() or []

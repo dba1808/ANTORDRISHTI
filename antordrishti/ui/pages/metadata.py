@@ -44,7 +44,7 @@ from services.metadata.correlation_engine import correlate_case_metadata
 from services.file_service import is_supported_pdf, format_file_size
 from services.metadata_service import sanitize_metadata
 from services.document_service import render_page_image, render_thumbnail
-from services.db_service import get_db
+from services.db_service import get_db, matches_workspace_kind
 
 logger = logging.getLogger("antordrishti.metadata")
 
@@ -395,6 +395,7 @@ class MetadataPage(QWidget):
         self._all_rows: Dict[str, List[Tuple[str, str, str, str]]] = {}
         self._current_doc = None
         self._current_context = None
+        self._workspace_mode = ""
         self._current_exam_data: Optional[Dict[str, Any]] = None
 
         # Worker & Stale-Request Protection
@@ -1236,6 +1237,15 @@ class MetadataPage(QWidget):
         else:
             self.set_current_context(None)
 
+    def set_workspace_mode(self, mode: str):
+        """Scope metadata cross-evidence comparison and mode to 'image', 'pdf', or ''."""
+        mode = (mode or "").strip().lower()
+        if mode not in ("image", "pdf"):
+            mode = ""
+        if self._workspace_mode != mode:
+            self._workspace_mode = mode
+            self._refresh_case_evidence_picker()
+
     def set_current_context(self, context):
         """Update metadata view strictly from the shared active document context."""
         self._current_context = context
@@ -1710,14 +1720,28 @@ class MetadataPage(QWidget):
         try:
             db = get_db()
             exams = db.get_all_metadata_examinations_for_case(case_id)
-            self._case_exams_by_ev = {e.get("evidence_id"): e for e in exams if e.get("evidence_id")}
+            self._case_exams_by_ev = {
+                e.get("evidence_id"): e
+                for e in exams
+                if e.get("evidence_id")
+                and matches_workspace_kind(
+                    e.get("detected_format", ""),
+                    e.get("file_path", ""),
+                    self._workspace_mode,
+                )
+            }
 
-            # Also include current in-memory exam_data if it belongs to this case and isn't saved yet
+            # Also include current in-memory exam_data if it belongs to this case and workspace
             if self._current_exam_data and self._current_exam_data.get("evidence_id"):
                 cur_eid = self._current_exam_data["evidence_id"]
-                self._case_exams_by_ev.setdefault(cur_eid, {"evidence_id": cur_eid, "case_id": case_id, "full_data": self._current_exam_data})
+                cur_fp = self._current_exam_data.get("file_path", "") or (self._current_doc.file_path if self._current_doc else "")
+                if matches_workspace_kind("", cur_fp, self._workspace_mode):
+                    self._case_exams_by_ev.setdefault(
+                        cur_eid,
+                        {"evidence_id": cur_eid, "case_id": case_id, "full_data": self._current_exam_data},
+                    )
 
-            ev_items = db.get_evidence_for_case(case_id)
+            ev_items = db.get_evidence_for_case(case_id, workspace_kind=self._workspace_mode)
             if not ev_items and self._case_exams_by_ev:
                 for eid, rec in self._case_exams_by_ev.items():
                     fn = os.path.basename(rec.get("file_path") or rec.get("full_data", {}).get("filename", eid))

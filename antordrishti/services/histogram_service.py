@@ -836,7 +836,11 @@ def calculate_forensic_histogram(
         )
 
     roi_val = info.get("roi")
-    roi_tuple = tuple(int(v) for v in roi_val) if isinstance(roi_val, (list, tuple)) and len(roi_val) == 4 else None
+    roi_tuple: Optional[Tuple[int, int, int, int]] = (
+        (int(roi_val[0]), int(roi_val[1]), int(roi_val[2]), int(roi_val[3]))
+        if isinstance(roi_val, (list, tuple)) and len(roi_val) == 4
+        else None
+    )
     roi_key = info.get("roi_key") or (",".join(str(v) for v in roi_tuple) if roi_tuple else "")
 
     is_16bit = bool(pixel_array.dtype == np.uint16 or info.get("bit_depth") == 16)
@@ -920,7 +924,7 @@ def calculate_forensic_histogram(
     cdf_red = cdf_green = cdf_blue = None
     cdf_cnt_red = cdf_cnt_green = cdf_cnt_blue = None
 
-    if hist_red is not None:
+    if hist_red is not None and hist_green is not None and hist_blue is not None:
         norm_red = hist_red.astype(np.float64) / denom
         norm_green = hist_green.astype(np.float64) / denom
         norm_blue = hist_blue.astype(np.float64) / denom
@@ -943,7 +947,7 @@ def calculate_forensic_histogram(
         invariant_passed = False
         invariant_notes_list.append(f"Native 16-bit gray sum mismatch ({int(np.sum(native_gray))} != {total_pixels})")
 
-    if hist_red is not None:
+    if hist_red is not None and hist_green is not None and hist_blue is not None:
         if int(np.sum(hist_red)) != total_pixels:
             invariant_passed = False
             invariant_notes_list.append(f"Red sum mismatch ({int(np.sum(hist_red))} != {total_pixels})")
@@ -958,7 +962,15 @@ def calculate_forensic_histogram(
     stats_dict = _compute_array_stats(gray_flat, intensity_max)
     channel_stats: Dict[str, Dict[str, float]] = {}
 
-    if not is_gray and r_flat is not None:
+    if (
+        not is_gray
+        and r_flat is not None
+        and g_flat is not None
+        and b_flat is not None
+        and native_red is not None
+        and native_green is not None
+        and native_blue is not None
+    ):
         stats_scope = (
             f"Luminance (BT.601 {'16-bit' if is_16bit else '8-bit'}) + Independent R/G/B Channels"
         )
@@ -991,7 +1003,7 @@ def calculate_forensic_histogram(
         "black_intensity": 0,
         "white_intensity": intensity_max,
     }
-    if native_red is not None:
+    if native_red is not None and native_green is not None and native_blue is not None:
         clipping["red_black_pct"] = round(float(native_red[0]) * 100.0 / denom, 2)
         clipping["red_white_pct"] = round(float(native_red[intensity_max]) * 100.0 / denom, 2)
         clipping["green_black_pct"] = round(float(native_green[0]) * 100.0 / denom, 2)
@@ -1003,8 +1015,8 @@ def calculate_forensic_histogram(
     # 8-bit configurable reference ranges: Shadows (0-85), Midtones (86-170), Highlights (171-255)
     # 16-bit proportional cutoffs: Shadows (0-21845), Midtones (21846-43690), Highlights (43691-65535)
     if is_16bit:
-        s_end = int(round((SHADOW_MAX_8BIT / 255.0) * 65535.0))       # 21845
-        m_end = int(round((MIDTONE_MAX_8BIT / 255.0) * 65535.0))      # 43690
+        s_end = round((SHADOW_MAX_8BIT / 255.0) * 65535.0)       # 21845
+        m_end = round((MIDTONE_MAX_8BIT / 255.0) * 65535.0)      # 43690
         shadows_count = int(np.sum(native_gray[0:s_end + 1]))
         midtones_count = int(np.sum(native_gray[s_end + 1:m_end + 1]))
         highlights_count = int(np.sum(native_gray[m_end + 1:65536]))
@@ -1486,18 +1498,39 @@ def render_histogram_plot_image(
         else:
             hover_text = f"Intensity: {hover_bin}"
 
-        if mode_clean in ("rgb", "cdf", "normalized") and hist_data.hist_red is not None and not hist_data.is_grayscale:
-            if effective_unit == "cumulative_pct":
+        if (
+            mode_clean in ("rgb", "cdf", "normalized")
+            and hist_data.hist_red is not None
+            and hist_data.hist_green is not None
+            and hist_data.hist_blue is not None
+            and not hist_data.is_grayscale
+        ):
+            if (
+                effective_unit == "cumulative_pct"
+                and hist_data.cdf_red is not None
+                and hist_data.cdf_green is not None
+                and hist_data.cdf_blue is not None
+            ):
                 r_v = float(hist_data.cdf_red[hover_bin])
                 g_v = float(hist_data.cdf_green[hover_bin])
                 b_v = float(hist_data.cdf_blue[hover_bin])
                 hover_sub = f"CDF R:{r_v:.1f}% G:{g_v:.1f}% B:{b_v:.1f}%"
-            elif effective_unit == "percentage":
+            elif (
+                effective_unit == "percentage"
+                and hist_data.norm_red is not None
+                and hist_data.norm_green is not None
+                and hist_data.norm_blue is not None
+            ):
                 r_v = float(hist_data.norm_red[hover_bin]) * 100.0
                 g_v = float(hist_data.norm_green[hover_bin]) * 100.0
                 b_v = float(hist_data.norm_blue[hover_bin]) * 100.0
                 hover_sub = f"R:{r_v:.2f}% G:{g_v:.2f}% B:{b_v:.2f}%"
-            elif effective_unit == "proportion":
+            elif (
+                effective_unit == "proportion"
+                and hist_data.norm_red is not None
+                and hist_data.norm_green is not None
+                and hist_data.norm_blue is not None
+            ):
                 r_v = float(hist_data.norm_red[hover_bin])
                 g_v = float(hist_data.norm_green[hover_bin])
                 b_v = float(hist_data.norm_blue[hover_bin])
@@ -1521,7 +1554,7 @@ def render_histogram_plot_image(
                 target_h, target_n, target_c = hist_data.hist_alpha, None, None
 
             cnt = int(target_h[hover_bin]) if target_h is not None else 0
-            if effective_unit == "cumulative_pct" and target_c is not None:
+            if effective_unit == "cumulative_pct" and target_c is not None and target_h is not None:
                 hover_sub = f"CDF: {float(target_c[hover_bin]):.2f}% ({int(np.sum(target_h[:hover_bin+1])):,} px)"
             elif effective_unit == "percentage" and target_n is not None:
                 hover_sub = f"{float(target_n[hover_bin])*100.0:.3f}% ({cnt:,} px)"

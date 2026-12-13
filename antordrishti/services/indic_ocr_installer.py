@@ -307,7 +307,8 @@ class IndicOCRInstaller:
             if token:
                 download_kwargs["token"] = token.strip()
 
-            downloaded_path = snapshot_download(**download_kwargs)
+            raw_download = snapshot_download(**download_kwargs)
+            downloaded_path: str = raw_download if isinstance(raw_download, str) else tmp_dir
 
             if self._is_cancelled:
                 shutil.rmtree(tmp_dir, ignore_errors=True)

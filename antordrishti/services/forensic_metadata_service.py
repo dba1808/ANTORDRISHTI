@@ -622,7 +622,7 @@ def inspect_jpeg_structure(file_path: str) -> Dict[str, Any]:
     Deep container-level inspection of JPEG markers, quantization tables, and comments.
     Does NOT modify the file.
     """
-    result = {
+    result: Dict[str, Any] = {
         "is_jpeg": False,
         "markers": [],
         "comments": [],
@@ -1371,10 +1371,11 @@ def examine_evidence_metadata(
     fs_rows = extract_filesystem_metadata(file_path)
 
     # 4. Optional ExifTool single-pass extraction (when installed locally)
-    et_data = {"available": False, "used": False, "version": "", "groups": {}, "flat_tags": [], "warnings": [], "error": ""}
+    et_data: Dict[str, Any] = {"available": False, "used": False, "version": "", "groups": {}, "flat_tags": [], "warnings": [], "error": ""}
     if not is_missing_or_empty:
         et_data = run_exiftool_extraction(file_path)
-    et_groups = et_data.get("groups", {})
+    raw_et_groups = et_data.get("groups")
+    et_groups: Dict[str, Dict[str, Any]] = raw_et_groups if isinstance(raw_et_groups, dict) else {}
 
     # 5. Format-specific selective extraction (avoids redundant failed opens on PDF/corrupt files)
     is_pdf = ("PDF" in det_fmt) or (det_fmt == "UNKNOWN" and file_path.lower().endswith(".pdf"))
@@ -1405,6 +1406,7 @@ def examine_evidence_metadata(
     makernotes_info: Dict[str, Any] = {"present": False, "maker_note_bytes": 0, "maker_note_sha256": "", "rows": [], "unknown_rows": []}
     thumb_info: Dict[str, Any] = {"present": False, "comparison_status": "ABSENT", "rows": [("Embedded Thumbnail", "Not Present", "Thumbnail Inspector")]}
     extra_container_rows: List[Tuple[str, str, str]] = []
+    xmp_info: Dict[str, Any] = {"present": False, "rows": [], "raw_packet": "", "namespaces": {}}
 
     if not is_missing_or_empty:
         xmp_info = extract_xmp_metadata(file_path)
@@ -1424,9 +1426,10 @@ def examine_evidence_metadata(
             if det_fmt != "UNKNOWN" or file_path.lower().endswith((".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp", ".gif", ".heic", ".heif", ".dng", ".cr2", ".cr3", ".nef", ".arw")):
                 exif_info = extract_image_exif(file_path, exiftool_groups=et_groups)
                 iptc_info = extract_iptc_metadata(file_path)
-                if et_groups.get("IPTC") and not iptc_info.get("present"):
+                iptc_group = et_groups.get("IPTC")
+                if isinstance(iptc_group, dict) and iptc_group and not iptc_info.get("present"):
                     iptc_info["present"] = True
-                    iptc_info["rows"] = [(str(k), str(v), "ExifTool IPTC") for k, v in sorted(et_groups["IPTC"].items())]
+                    iptc_info["rows"] = [(str(k), str(v), "ExifTool IPTC") for k, v in sorted(iptc_group.items())]
                 icc_info = extract_icc_profile(file_path, exiftool_groups=et_groups)
                 makernotes_info = extract_makernotes_and_unknown(file_path, exif_info, exiftool_groups=et_groups)
 
@@ -1456,9 +1459,11 @@ def examine_evidence_metadata(
         xmp_info = {"present": False, "rows": [("XMP Status", "File missing or empty.", "XMP")], "raw_packet": "", "namespaces": {}}
 
     # 6. Dedicated GPS Forensic Analysis
+    xmp_rows_raw = xmp_info.get("rows", [])
+    xmp_rows: List[Tuple[str, str, str]] = xmp_rows_raw if isinstance(xmp_rows_raw, list) else []
     gps_info = analyze_gps_metadata(
         exif_info.get("gps_raw_tags", {}),
-        xmp_rows=xmp_info.get("rows", []),
+        xmp_rows=xmp_rows,
         exiftool_groups=et_groups,
     )
     if gps_info.get("present"):
@@ -1483,9 +1488,12 @@ def examine_evidence_metadata(
 
     # 8. Extraction Warnings & Outcome Classification
     extraction_warnings: List[str] = []
-    extraction_warnings.extend(et_data.get("warnings", []))
-    if et_data.get("error"):
-        extraction_warnings.append(et_data["error"])
+    et_warnings = et_data.get("warnings")
+    if isinstance(et_warnings, list):
+        extraction_warnings.extend(str(w) for w in et_warnings)
+    et_err = et_data.get("error")
+    if isinstance(et_err, str) and et_err:
+        extraction_warnings.append(et_err)
     extraction_warnings.extend(exif_info.get("warnings", []))
     extraction_warnings.extend(gps_info.get("warnings", []))
     extraction_warnings = list(dict.fromkeys([w for w in extraction_warnings if w]))

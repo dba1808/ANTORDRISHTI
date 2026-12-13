@@ -40,9 +40,14 @@ class ApplicationState(QObject):
     def __init__(self):
         super().__init__()
         self._generation = 0
+        self._active_workspace_kind = ""
         self._context = CurrentDocumentContext(generation=0)
         self._workspace_contexts: Dict[str, CurrentDocumentContext] = {}
         self._hash_cache: Dict[Tuple[str, int, int], Tuple[str, str]] = {}
+
+    @property
+    def active_workspace_kind(self) -> str:
+        return self._active_workspace_kind
 
     @property
     def context(self) -> CurrentDocumentContext:
@@ -98,10 +103,38 @@ class ApplicationState(QObject):
 
     def get_workspace_context(self, kind: str) -> Optional[CurrentDocumentContext]:
         """Return retained context for 'image' or 'pdf' workspace without altering active context."""
-        ctx = self._workspace_contexts.get(kind)
+        ctx = self._workspace_contexts.get((kind or "").lower())
         if ctx and self._context.case and ctx.case and ctx.case.case_id != self._context.case.case_id:
             return None
         return ctx
+
+    def activate_workspace(self, kind: str) -> CurrentDocumentContext:
+        """Switch active view context to retained 'image' or 'pdf' context without clobbering the other."""
+        kind = (kind or "").strip().lower()
+        self._active_workspace_kind = kind
+        self._generation += 1
+        retained = self.get_workspace_context(kind) if kind in ("image", "pdf") else None
+        if retained is not None and retained.document is not None:
+            self._context = CurrentDocumentContext(
+                case=retained.case or self._context.case,
+                evidence=retained.evidence,
+                document=retained.document,
+                current_page=retained.current_page,
+                generation=self._generation,
+                workspace_kind=kind,
+            )
+            self._workspace_contexts[kind] = self._context
+        else:
+            self._context = CurrentDocumentContext(
+                case=self._context.case,
+                evidence=None,
+                document=None,
+                current_page=1,
+                generation=self._generation,
+                workspace_kind=kind,
+            )
+        self.context_changed.emit(self._context)
+        return self._context
 
     def set_current_context(
         self,
@@ -111,7 +144,7 @@ class ApplicationState(QObject):
         current_page: int = 1,
     ) -> None:
         self._generation += 1
-        kind = self._detect_workspace_kind(document)
+        kind = self._detect_workspace_kind(document) or self._active_workspace_kind
         self._context = CurrentDocumentContext(
             case=case,
             evidence=evidence,
@@ -120,7 +153,8 @@ class ApplicationState(QObject):
             generation=self._generation,
             workspace_kind=kind,
         )
-        if kind and document:
+        if kind in ("image", "pdf") and document:
+            self._active_workspace_kind = kind
             self._workspace_contexts[kind] = self._context
         self.context_changed.emit(self._context)
 
@@ -151,11 +185,17 @@ class ApplicationState(QObject):
     def clear_document(self, keep_case: bool = True, workspace_kind: str = "") -> None:
         self._generation += 1
         case = self._context.case if keep_case else None
-        if workspace_kind:
-            self._workspace_contexts.pop(workspace_kind, None)
+        kind = (workspace_kind or "").strip().lower()
+        if kind:
+            self._workspace_contexts.pop(kind, None)
         else:
             self._workspace_contexts.clear()
-        self._context = CurrentDocumentContext(case=case, current_page=1, generation=self._generation)
+        self._context = CurrentDocumentContext(
+            case=case,
+            current_page=1,
+            generation=self._generation,
+            workspace_kind=kind or self._active_workspace_kind,
+        )
         self.document_cleared.emit()
         self.context_changed.emit(self._context)
 

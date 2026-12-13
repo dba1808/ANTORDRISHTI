@@ -4,7 +4,7 @@ Functional high-pass noise analysis, noise residual colormap visualization,
 local variance calculation, and image export.
 """
 
-from typing import Optional
+from typing import Optional, cast
 import numpy as np
 
 from PyQt5.QtWidgets import (
@@ -64,7 +64,7 @@ class NoiseAnalysisPage(QWidget):
         right_panel = QScrollArea()
         right_panel.setWidgetResizable(True)
         right_panel.setFixedWidth(270)
-        right_panel.setFrameShape(QFrame.NoFrame)
+        right_panel.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
         right_panel.setStyleSheet("background-color: #FFFFFF; border-left: 1px solid #E2E8F0;")
 
         ctrl = QWidget()

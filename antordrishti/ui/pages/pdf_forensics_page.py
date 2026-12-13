@@ -701,6 +701,10 @@ class PdfForensicsWorkspace(QWidget):
         # Tab 3: Findings
         self._findings_tab = self._build_findings_tab()
         self._module_tabs.addTab(self._findings_tab, "Findings")
+
+        # Tab 4: PDF Examination History (PDF-only DB audit trail)
+        self._history_tab = self._build_pdf_history_tab()
+        self._module_tabs.addTab(self._history_tab, "PDF History")
         
         _sep = QFrame()
         _sep.setFrameShape(QFrame.HLine)  # type: ignore[arg-type]
@@ -864,18 +868,90 @@ class PdfForensicsWorkspace(QWidget):
         layout.addWidget(self._findings_panel)
         
         return container
-        
+
+    def _build_pdf_history_tab(self) -> QWidget:
+        """Build the PDF-only examination & OCR history tab."""
+        container = QWidget()
+        container.setStyleSheet(f"background-color: {_CANVAS};")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 14, 0, 0)
+        layout.setSpacing(10)
+
+        hdr = QLabel("PDF EXAMINATION & OCR HISTORY")
+        hdr.setStyleSheet(
+            "font-size: 11px; font-weight: 700; color: #71808E; letter-spacing: 0.6px;"
+        )
+        layout.addWidget(hdr)
+
+        self._pdf_history_table = QTableWidget(0, 4)
+        self._pdf_history_table.setHorizontalHeaderLabels(
+            ["TIMESTAMP", "PDF DOCUMENT", "OPERATION / RUN", "DETAILS"]
+        )
+        hh = self._pdf_history_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)  # type: ignore[arg-type]
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)  # type: ignore[arg-type]
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)  # type: ignore[arg-type]
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)  # type: ignore[arg-type]
+        self._pdf_history_table.verticalHeader().setVisible(False)
+        self._pdf_history_table.setAlternatingRowColors(True)
+        self._pdf_history_table.setEditTriggers(QTableWidget.NoEditTriggers)  # type: ignore[arg-type]
+        layout.addWidget(self._pdf_history_table, 1)
+        return container
+
+    def _refresh_pdf_history(self):
+        """Populate PDF-only examination & OCR runs from SQLite."""
+        if not hasattr(self, "_pdf_history_table"):
+            return
+        rows_data = []
+        ctx = self._current_context
+        case_id = ctx.case.case_id if (ctx and ctx.case) else ""
+        ev_id = ctx.evidence.evidence_id if (ctx and ctx.evidence) else ""
+        if case_id:
+            try:
+                from services.db_service import get_db
+                db = get_db()
+                for ph in db.get_processing_history(case_id, workspace_kind="pdf", limit=40):
+                    rows_data.append((
+                        (ph.get("timestamp") or "")[:16].replace("T", " "),
+                        ph.get("evidence_name") or ph.get("evidence_id") or "PDF",
+                        ph.get("operation", ""),
+                        str(ph.get("parameters", ""))[:120],
+                    ))
+                if ev_id:
+                    for run in db.get_ocr_runs_for_evidence(ev_id, case_id=case_id):
+                        rows_data.append((
+                            (run.get("completed_at") or run.get("started_at") or "")[:16].replace("T", " "),
+                            self._current_doc.file_name if self._current_doc else ev_id,
+                            f"OCR ({run.get('engine', 'Engine')})",
+                            f"Model: {run.get('language_model', '')} • Conf: {run.get('confidence', 0):.1f}%",
+                        ))
+            except Exception:
+                pass
+        self._pdf_history_table.setRowCount(len(rows_data))
+        for r_idx, (ts, doc_n, op, det) in enumerate(rows_data):
+            self._pdf_history_table.setItem(r_idx, 0, QTableWidgetItem(ts))
+            self._pdf_history_table.setItem(r_idx, 1, QTableWidgetItem(doc_n))
+            self._pdf_history_table.setItem(r_idx, 2, QTableWidgetItem(op))
+            self._pdf_history_table.setItem(r_idx, 3, QTableWidgetItem(det))
+
     def set_current_context(self, context):
-        """Set the current document context for examination."""
-        self._current_context = context
+        """Set the current PDF document context (ignoring non-PDF contexts)."""
         doc = context.document if context else None
+        if doc is not None:
+            ftype = (getattr(doc, "file_type", "") or "").upper()
+            fpath = (getattr(doc, "file_path", "") or "").lower()
+            if ftype != "PDF" and not fpath.endswith(".pdf"):
+                return
+        self._current_context = context
         
         if not doc:
             self._clear_examination()
+            self._refresh_pdf_history()
             return
             
         self._current_doc = doc
         self._run_examination(doc)
+        self._refresh_pdf_history()
         
     def set_document(self, doc):
         """Set document directly."""

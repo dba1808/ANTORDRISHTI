@@ -5,26 +5,45 @@ Top bar (42px): Brand identity, System Health trigger, and Inspector toggle.
 Bottom ribbon (40px): Ordered Case, Title, and Active Evidence context strip.
 """
 
-from typing import Optional
+from typing import Optional, cast
 from PyQt5.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QFrame, QDialog, QTableWidget, QTableWidgetItem, QHeaderView,
-    QSizePolicy
+    QSizePolicy, QAbstractItemView
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QSize
-from PyQt5.QtGui import QCursor, QFont, QPainter, QFontMetrics
+from PyQt5.QtGui import QCursor, QFont, QPainter, QFontMetrics, QMouseEvent
 
 from app.resources import get_icon, Icons
+
+
+class _ClickableBox(QWidget):
+    """Clickable container widget that emits a signal cleanly on mouse press."""
+
+    clicked = pyqtSignal()
+
+    def mousePressEvent(self, a0: Optional[QMouseEvent]):
+        self.clicked.emit()
+        if a0 is not None:
+            super().mousePressEvent(a0)
 
 
 class _ElidedLabel(QLabel):
     """QLabel that elides text cleanly without expanding parent layout bounds."""
 
-    def __init__(self, text: str = "", elide_mode=Qt.ElideRight, parent=None):
+    def __init__(
+        self,
+        text: str = "",
+        elide_mode: Qt.TextElideMode = cast(Qt.TextElideMode, Qt.TextElideMode.ElideRight),
+        parent=None,
+    ):
         super().__init__(text, parent)
         self._full_text = text
         self._elide_mode = elide_mode
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setSizePolicy(
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Expanding),
+            cast(QSizePolicy.Policy, QSizePolicy.Policy.Preferred),
+        )
         self.setMinimumWidth(40)
 
     def setText(self, text: str):
@@ -52,7 +71,11 @@ class _ElidedLabel(QLabel):
         rect = self.contentsRect()
         fm = QFontMetrics(self.font())
         elided = fm.elidedText(self._full_text, self._elide_mode, max(0, rect.width()))
-        painter.drawText(rect, int(self.alignment() | Qt.AlignVCenter), elided)
+        painter.drawText(
+            rect,
+            int(self.alignment()) | int(cast(Qt.AlignmentFlag, Qt.AlignmentFlag.AlignVCenter)),
+            elided,
+        )
 
 
 class SystemHealthDialog(QDialog):
@@ -103,11 +126,19 @@ class SystemHealthDialog(QDialog):
         # Table of services
         table = QTableWidget(6, 2)
         table.setHorizontalHeaderLabels(["FORENSIC COMPONENT", "OPERATIONAL STATUS"])
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(
+            0, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.Stretch)
+        )
+        table.horizontalHeader().setSectionResizeMode(
+            1, cast(QHeaderView.ResizeMode, QHeaderView.ResizeMode.ResizeToContents)
+        )
         table.verticalHeader().setVisible(False)
-        table.setSelectionMode(QTableWidget.NoSelection)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.setSelectionMode(
+            cast(QAbstractItemView.SelectionMode, QAbstractItemView.SelectionMode.NoSelection)
+        )
+        table.setEditTriggers(
+            cast(QAbstractItemView.EditTriggers, QAbstractItemView.EditTrigger.NoEditTriggers)
+        )
         table.setStyleSheet("""
             QTableWidget {
                 border: 1px solid #DCE3E8;
@@ -137,10 +168,10 @@ class SystemHealthDialog(QDialog):
 
         for row, (comp, status) in enumerate(components):
             c_item = QTableWidgetItem(comp)
-            c_item.setFont(QFont("Segoe UI", 9, QFont.Medium))
+            c_item.setFont(QFont("Segoe UI", 9, cast(int, QFont.Weight.Medium)))
             s_item = QTableWidgetItem(f"●  {status}")
-            s_item.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
-            s_item.setForeground(Qt.darkGreen)
+            s_item.setFont(QFont("Segoe UI", 9, cast(int, QFont.Weight.DemiBold)))
+            s_item.setForeground(cast(Qt.GlobalColor, Qt.GlobalColor.darkGreen))
             table.setItem(row, 0, c_item)
             table.setItem(row, 1, s_item)
 
@@ -247,7 +278,7 @@ class ApplicationHeader(QFrame):
 
         # Right Controls: Health & Inspector Toggle
         self._health_btn = QPushButton("● SYSTEM ONLINE")
-        self._health_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self._health_btn.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self._health_btn.setFixedHeight(28)
         self._health_btn.setToolTip("View forensic engine components and readiness status")
         self._health_btn.setStyleSheet("""
@@ -270,7 +301,7 @@ class ApplicationHeader(QFrame):
         top_layout.addWidget(self._health_btn)
 
         self._inspector_btn = QPushButton("Inspector  ◨")
-        self._inspector_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self._inspector_btn.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self._inspector_btn.setFixedHeight(28)
         self._inspector_btn.setToolTip("Toggle Forensic Inspector panel")
         self._inspector_btn.setStyleSheet("""
@@ -316,8 +347,8 @@ class ApplicationHeader(QFrame):
         )
 
         # ── Cell 1: CASE ID + Status Pill (clickable -> case_info_requested)
-        case_box = QWidget()
-        case_box.setCursor(QCursor(Qt.PointingHandCursor))
+        case_box = _ClickableBox()
+        case_box.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         case_box.setToolTip("Click to view active case details")
         case_box.setStyleSheet("background: transparent; border: none;")
         cb_layout = QHBoxLayout(case_box)
@@ -352,7 +383,7 @@ class ApplicationHeader(QFrame):
         """)
         cb_layout.addWidget(self._case_status_pill)
 
-        case_box.mousePressEvent = lambda e: self.case_info_requested.emit()
+        case_box.clicked.connect(self.case_info_requested.emit)
         rib_layout.addWidget(case_box)
 
         rib_layout.addWidget(self._make_ribbon_divider())
@@ -368,7 +399,10 @@ class ApplicationHeader(QFrame):
         lbl_k_title.setStyleSheet(kicker_style)
         tb_layout.addWidget(lbl_k_title)
 
-        self._case_title_lbl = _ElidedLabel("No active case", elide_mode=Qt.ElideRight)
+        self._case_title_lbl = _ElidedLabel(
+            "No active case",
+            elide_mode=cast(Qt.TextElideMode, Qt.TextElideMode.ElideRight),
+        )
         self._case_title_lbl.setStyleSheet(
             "font-size: 12.5px; font-weight: 600; color: #4A5568; border: none; background: transparent;"
         )
@@ -388,7 +422,10 @@ class ApplicationHeader(QFrame):
         lbl_k_ev.setStyleSheet(kicker_style)
         ev_layout.addWidget(lbl_k_ev)
 
-        self._evidence_lbl = _ElidedLabel("None loaded", elide_mode=Qt.ElideMiddle)
+        self._evidence_lbl = _ElidedLabel(
+            "None loaded",
+            elide_mode=cast(Qt.TextElideMode, Qt.TextElideMode.ElideMiddle),
+        )
         self._evidence_lbl.setStyleSheet(
             "font-size: 12.5px; font-weight: 600; color: #17212D; border: none; background: transparent;"
         )
@@ -414,7 +451,7 @@ class ApplicationHeader(QFrame):
 
     def _make_ribbon_divider(self) -> QFrame:
         div = QFrame()
-        div.setFrameShape(QFrame.VLine)
+        div.setFrameShape(cast(QFrame.Shape, QFrame.Shape.VLine))
         div.setFixedWidth(1)
         div.setFixedHeight(20)
         div.setStyleSheet("background-color: #DCE3E8; border: none;")
@@ -474,7 +511,9 @@ class ApplicationHeader(QFrame):
 
         if document and getattr(document, "file_name", None):
             self._evidence_lbl.setText(document.file_name)
-            self._evidence_lbl.setToolTip(getattr(document, "file_path", document.file_name))
+            self._evidence_lbl.setToolTip(
+                str(getattr(document, "file_path", None) or document.file_name or "")
+            )
             ftype = (getattr(document, "file_type", "") or "DOC").upper()
             self._doc_type_badge.setText(ftype)
             self._doc_type_badge.setVisible(True)

@@ -3,7 +3,7 @@ Antordrishti — Command Palette (Ctrl+K)
 Searchable command overlay with fuzzy filtering and keyboard navigation.
 """
 
-from typing import List, Tuple, Callable, Optional
+from typing import List, Tuple, Callable, Optional, cast
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -34,10 +34,13 @@ class CommandPalette(QDialog):
     def __init__(self, commands: List[CommandItem], parent=None):
         super().__init__(parent)
         self.setWindowFlags(
-            Qt.FramelessWindowHint |
-            Qt.Dialog
+            cast(
+                Qt.WindowFlags,
+                cast(Qt.WindowType, Qt.WindowType.FramelessWindowHint)
+                | cast(Qt.WindowType, Qt.WindowType.Dialog),
+            )
         )
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_TranslucentBackground))
         self.setModal(True)
 
         self._commands = commands
@@ -178,9 +181,9 @@ class CommandPalette(QDialog):
             if cmd.category != current_category:
                 current_category = cmd.category
                 sep_item = QListWidgetItem(f"  {current_category.upper()}")
-                sep_item.setFlags(Qt.NoItemFlags)
-                sep_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
-                sep_item.setForeground(Qt.gray)
+                sep_item.setFlags(cast(Qt.ItemFlags, Qt.ItemFlag.NoItemFlags))
+                sep_item.setFont(QFont("Segoe UI", 9, cast(int, QFont.Weight.Bold)))
+                sep_item.setForeground(cast(Qt.GlobalColor, Qt.GlobalColor.gray))
                 sep_item.setSizeHint(QSize(0, 28))
                 self._list.addItem(sep_item)
 
@@ -190,7 +193,7 @@ class CommandPalette(QDialog):
             if cmd.shortcut:
                 display = f"{cmd.name}    {cmd.shortcut}"
             item.setText(display)
-            item.setData(Qt.UserRole, cmd)
+            item.setData(cast(int, Qt.ItemDataRole.UserRole), cmd)
             item.setSizeHint(QSize(0, 36))
             self._list.addItem(item)
 

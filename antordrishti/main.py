@@ -10,6 +10,8 @@ import sys
 import os
 import site
 import logging
+from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtCore import QTimer
 
 # ==============================================================================
 # ENVIRONMENT ISOLATION & CONTAMINATION PREPURGE
@@ -85,25 +87,53 @@ def main():
 
     app = AntordrishtiApp(sys.argv)
 
-    # Initialize DB early
-    try:
-        from services.db_service import get_db
-        get_db()
-        logger.info("Database initialized.")
-    except Exception as e:
-        logger.warning(f"Database initialization failed: {e}")
-
     # Show splash screen
     splash = AntordrishtiSplash()
     window = None
 
     def on_splash_done():
         nonlocal window
-        window = MainWindow()
+        if window is None:
+            window = MainWindow()
+            logger.info("Application window created.")
         window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def initialize_application():
+        nonlocal window
+        splash.set_progress("Initializing forensic database...", 0.25)
+        try:
+            from services.db_service import get_db
+            get_db()
+            logger.info("Database initialized.")
+        except Exception as exc:
+            logger.exception("Database initialization failed")
+            splash.close()
+            QMessageBox.critical(
+                None,
+                "Initialization Error",
+                "Antordrishti could not initialize its database.\n\n"
+                f"{exc}\n\nThe application will exit.",
+            )
+            sys.exit(1)
+
+        splash.set_progress("Detecting Tesseract & OCR engines...", 0.55)
+        try:
+            from engines.ocr_manager import get_ocr_manager
+            get_ocr_manager().initialize()
+        except Exception as exc:
+            logger.warning(f"OCR pre-initialization notice: {exc}")
+
+        splash.set_progress("Preparing forensic workstation...", 0.85)
+        window = MainWindow()
         logger.info("Application window created.")
 
+        splash.set_progress("Ready", 1.0)
+        splash.finish()
+
     splash.start(done_callback=on_splash_done)
+    QTimer.singleShot(80, initialize_application)
 
     sys.exit(app.exec_())
 

@@ -73,9 +73,7 @@ def sanitize_metadata(file_path: str, output_path: str) -> bool:
                     img = img.convert('RGBA')
 
                 # Rebuild raw pixel raster without EXIF/XMP/IPTC/ICC chunks
-                data = list(img.getdata())
-                image_without_exif = Image.new(img.mode, img.size)
-                image_without_exif.putdata(data)
+                image_without_exif = Image.frombytes(img.mode, img.size, img.tobytes())
                 image_without_exif.save(output_path)
                 return True
     except Exception as e:

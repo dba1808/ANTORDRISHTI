@@ -4,12 +4,13 @@ Left forensic sidebar with structured module groupings,
 clean typography, institutional teal active indicators, and quick document actions.
 """
 
+from typing import cast
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup,
-    QSizePolicy, QScrollArea, QFrame
+    QSizePolicy, QScrollArea, QFrame, QComboBox
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QSize
-from PyQt5.QtGui import QFont, QCursor
+from PyQt5.QtCore import Qt, pyqtSignal, QSize, QPropertyAnimation, QEasingCurve
+from PyQt5.QtGui import QFont, QCursor, QStandardItemModel, QStandardItem, QColor
 
 from app.theme import Colors, Fonts, Spacing, Sizes
 from app.resources import get_icon, Icons
@@ -21,7 +22,7 @@ class QuickAccessCard(QPushButton):
 
     def __init__(self, title: str, subtitle: str, icon_name: str, parent=None):
         super().__init__(parent)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self.setFixedHeight(36)
         self.setToolTip(f"{title} — {subtitle}")
         self.setIcon(get_icon(icon_name, "#229D91", 16))
@@ -65,7 +66,7 @@ class NavItem(QPushButton):
         self.setIconSize(QSize(16, 16))
         self.setCheckable(True)
         self.setFixedHeight(34)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
         self.setStyleSheet(self._make_style())
         self.toggled.connect(self._on_toggled)
 
@@ -110,7 +111,9 @@ class NavigationPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore[arg-type]
+        self.setAttribute(
+            cast(Qt.WidgetAttribute, Qt.WidgetAttribute.WA_StyledBackground), True
+        )
         self.setMinimumWidth(200)
         self.setMaximumWidth(280)
         self.setStyleSheet("""
@@ -151,14 +154,18 @@ class NavigationPanel(QWidget):
         btn_pdf = QuickAccessCard("Open PDF", "Multi-page Scanned / Vector", Icons.DOCUMENT)
         btn_pdf.clicked.connect(self.add_pdf_clicked.emit)
         quick_layout.addWidget(btn_pdf)
+        self._quick_image_btn = btn_img
+        self._quick_pdf_btn = btn_pdf
 
         layout.addWidget(quick_sec)
 
         # ── Grouped Navigation Items ──────────────────────────
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            cast(Qt.ScrollBarPolicy, Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        )
+        scroll.setFrameShape(cast(QFrame.Shape, QFrame.Shape.NoFrame))
         scroll.setStyleSheet("background-color: #FFFFFF;")
 
         container = QWidget()
@@ -181,7 +188,7 @@ class NavigationPanel(QWidget):
                 (NavPage.DOCUMENT_FORENSICS, "Document Forensics", Icons.DOC_FORENSICS),
                 (NavPage.ELA, "Error Level Analysis", Icons.ELA),
                 (NavPage.METADATA, "Metadata", Icons.METADATA),
-                (NavPage.OCR, "OCR & Text Extraction", Icons.OCR),
+                (NavPage.OCR, "OCR && Text Extraction", Icons.OCR),
                 (NavPage.WATERMARK, "Watermark Detection", Icons.WATERMARK),
                 (NavPage.FORGERY_DETECTION, "Forgery Detection", Icons.FORGERY),
                 (NavPage.HISTOGRAM, "Histogram Analysis", Icons.ANALYSIS),
@@ -202,7 +209,7 @@ class NavigationPanel(QWidget):
         for grp_idx, (group_name, items) in enumerate(groups):
             if grp_idx > 0:
                 sep = QFrame()
-                sep.setFrameShape(QFrame.HLine)
+                sep.setFrameShape(cast(QFrame.Shape, QFrame.Shape.HLine))
                 sep.setStyleSheet("background-color: #E8EEF3; max-height: 1px; margin: 7px 14px; border: none;")
                 self._nav_layout.addWidget(sep)
 
@@ -223,6 +230,103 @@ class NavigationPanel(QWidget):
                 self._buttons[page_enum.value] = btn
                 btn_id += 1
 
+            # Insert dedicated "FORGERY ANALYSIS" expandable Copy-Move group right after EXAMINATION
+            if group_name == "EXAMINATION":
+                f_sep = QFrame()
+                f_sep.setFrameShape(cast(QFrame.Shape, QFrame.Shape.HLine))
+                f_sep.setStyleSheet("background-color: #E8EEF3; max-height: 1px; margin: 7px 14px; border: none;")
+                self._nav_layout.addWidget(f_sep)
+
+                f_lbl = QLabel("FORGERY ANALYSIS")
+                f_lbl.setStyleSheet("""
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: #71808E;
+                    letter-spacing: 0.6px;
+                    padding: 8px 16px 4px 16px;
+                """)
+                self._nav_layout.addWidget(f_lbl)
+
+                self._cm_toggle = QPushButton("  Copy-Move Forgery Detection   ▾")
+                self._cm_toggle.setIcon(get_icon(Icons.FORGERY, "#229D91", 15))
+                self._cm_toggle.setIconSize(QSize(15, 15))
+                self._cm_toggle.setCheckable(True)
+                self._cm_toggle.setChecked(True)
+                self._cm_toggle.setFixedHeight(32)
+                self._cm_toggle.setCursor(QCursor(cast(Qt.CursorShape, Qt.CursorShape.PointingHandCursor)))
+                self._cm_toggle.setStyleSheet("""
+                    QPushButton {
+                        background-color: #F8FAFC;
+                        border: 1px solid #DCE3E8;
+                        border-radius: 4px;
+                        text-align: left;
+                        padding: 0 10px;
+                        margin: 2px 8px;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: #17212D;
+                    }
+                    QPushButton:hover { background-color: #E8F5F4; border-color: #229D91; }
+                """)
+                self._cm_toggle.clicked.connect(self._toggle_cm_drawer)
+                self._nav_layout.addWidget(self._cm_toggle)
+
+                self._cm_drawer = QWidget()
+                self._cm_drawer.setStyleSheet("background-color: #FFFFFF;")
+                cm_lay = QVBoxLayout(self._cm_drawer)
+                cm_lay.setContentsMargins(12, 4, 10, 6)
+                cm_lay.setSpacing(6)
+
+                tech_lbl = QLabel("Technique:")
+                tech_lbl.setStyleSheet("font-size: 10px; font-weight: 700; color: #71808E;")
+                cm_lay.addWidget(tech_lbl)
+
+                self._cm_tech_combo = QComboBox()
+                self._cm_tech_combo.setFixedHeight(28)
+                self._cm_tech_combo.setStyleSheet("""
+                    QComboBox {
+                        background-color: #FFFFFF;
+                        border: 1px solid #DCE3E8;
+                        border-radius: 4px;
+                        padding: 2px 8px;
+                        font-size: 11px;
+                        color: #17212D;
+                    }
+                    QComboBox:hover { border-color: #229D91; }
+                """)
+                tech_model = QStandardItemModel(self._cm_tech_combo)
+                techniques = [
+                    ("SIFT-Based Detection — AVAILABLE", True),
+                    ("DCT-Based Detection — COMING SOON", False),
+                    ("PCA-Based Detection — COMING SOON", False),
+                    ("AKAZE-Based Detection — COMING SOON", False),
+                    ("Deep Learning-Based Detection — COMING SOON", False),
+                ]
+                for t_label, is_avail in techniques:
+                    it = QStandardItem(t_label)
+                    it.setEnabled(is_avail)
+                    if is_avail:
+                        it.setForeground(QColor("#1B7E74"))
+                    else:
+                        it.setForeground(QColor("#94A3B8"))
+                    tech_model.appendRow(it)
+                self._cm_tech_combo.setModel(tech_model)
+                self._cm_tech_combo.setCurrentIndex(0)
+                self._cm_tech_combo.activated.connect(self._on_cm_technique_activated)
+                cm_lay.addWidget(self._cm_tech_combo)
+
+                sift_btn = NavItem(NavPage.COPY_MOVE_SIFT.value, "SIFT Copy-Move", Icons.FORGERY)
+                self._button_group.addButton(sift_btn, btn_id)
+                cm_lay.addWidget(sift_btn)
+                self._buttons[NavPage.COPY_MOVE_SIFT.value] = sift_btn
+                btn_id += 1
+
+                self._cm_drawer.setMaximumHeight(92)
+                self._cm_anim: QPropertyAnimation = QPropertyAnimation(self._cm_drawer, b"maximumHeight", self)
+                self._cm_anim.setDuration(180)
+                self._cm_anim.setEasingCurve(cast(QEasingCurve.Type, QEasingCurve.Type.OutCubic))
+                self._nav_layout.addWidget(self._cm_drawer)
+
         self._nav_layout.addStretch()
         scroll.setWidget(container)
         layout.addWidget(scroll)
@@ -234,6 +338,91 @@ class NavigationPanel(QWidget):
         if NavPage.DASHBOARD.value in self._buttons:
             self._buttons[NavPage.DASHBOARD.value].setChecked(True)
 
+        self._quick_section = quick_sec
+
+    def set_module_mode(self, module: str):
+        """Show navigation items and labels tailored to Image Forensics vs PDF Forensics."""
+        module = (module or "").lower()
+
+        if module == "image":
+            allowed = {
+                NavPage.DASHBOARD.value,
+                NavPage.DOCUMENT_ANALYSIS.value,
+                NavPage.IMAGE_FORENSICS.value,
+                NavPage.ELA.value,
+                NavPage.METADATA.value,
+                NavPage.HISTOGRAM.value,
+                NavPage.WATERMARK.value,
+                NavPage.FORGERY_DETECTION.value,
+                NavPage.COPY_MOVE_SIFT.value,
+                NavPage.NOISE_ANALYSIS.value,
+                NavPage.EVIDENCE_MANAGER.value,
+                NavPage.EVIDENCE_FUSION.value,
+                NavPage.REPORT_GENERATOR.value,
+                NavPage.BATCH_PROCESSING.value,
+                NavPage.SETTINGS.value,
+            }
+            label_overrides = {
+                NavPage.DASHBOARD.value: "Image Overview",
+                NavPage.DOCUMENT_ANALYSIS.value: "Image Viewer && Lab",
+                NavPage.IMAGE_FORENSICS.value: "Image Forensics",
+                NavPage.METADATA.value: "EXIF, GPS && Metadata",
+                NavPage.EVIDENCE_MANAGER.value: "Image Evidence",
+                NavPage.REPORT_GENERATOR.value: "Image Report",
+            }
+            self._quick_pdf_btn.setVisible(False)
+            self._quick_image_btn.setVisible(True)
+        elif module == "pdf":
+            allowed = {
+                NavPage.DASHBOARD.value,
+                NavPage.DOCUMENT_FORENSICS.value,
+                NavPage.METADATA.value,
+                NavPage.OCR.value,
+                NavPage.COPY_MOVE_SIFT.value,
+                NavPage.EVIDENCE_MANAGER.value,
+                NavPage.EVIDENCE_FUSION.value,
+                NavPage.REPORT_GENERATOR.value,
+                NavPage.BATCH_PROCESSING.value,
+                NavPage.SETTINGS.value,
+            }
+            label_overrides = {
+                NavPage.DASHBOARD.value: "PDF Overview",
+                NavPage.DOCUMENT_FORENSICS.value: "PDF Examination",
+                NavPage.METADATA.value: "PDF Metadata && Streams",
+                NavPage.EVIDENCE_MANAGER.value: "PDF Evidence",
+                NavPage.REPORT_GENERATOR.value: "PDF Report",
+            }
+            self._quick_pdf_btn.setVisible(True)
+            self._quick_image_btn.setVisible(False)
+        else:
+            allowed = set(self._buttons)
+            label_overrides = {}
+            self._quick_pdf_btn.setVisible(True)
+            self._quick_image_btn.setVisible(True)
+
+        for page_name, button in self._buttons.items():
+            button.setVisible(page_name in allowed)
+            display = label_overrides.get(page_name, button.display_text)
+            button.setText(f"  {display}")
+
+    def _toggle_cm_drawer(self, expanded: bool):
+        """Smoothly expand or collapse the Copy-Move Forgery Detection group."""
+        self._cm_toggle.setText(
+            "  Copy-Move Forgery Detection   ▾" if expanded else "  Copy-Move Forgery Detection   ▸"
+        )
+        self._cm_anim.stop()
+        self._cm_anim.setStartValue(self._cm_drawer.maximumHeight())
+        self._cm_anim.setEndValue(92 if expanded else 0)
+        self._cm_anim.start()
+
+    def _on_cm_technique_activated(self, idx: int):
+        """Open the SIFT workspace when selected; prevent switching to Coming Soon items."""
+        if idx == 0:
+            self.select_page(NavPage.COPY_MOVE_SIFT.value)
+            self.page_selected.emit(NavPage.COPY_MOVE_SIFT.value)
+        else:
+            self._cm_tech_combo.setCurrentIndex(0)
+
     def _on_click(self, button):
         if hasattr(button, "page_id"):
             self.page_selected.emit(button.page_id)
@@ -242,6 +431,10 @@ class NavigationPanel(QWidget):
 
     def select_page(self, page_name: str):
         """Programmatically select a page."""
+        if page_name == NavPage.COPY_MOVE_SIFT.value and hasattr(self, "_cm_toggle"):
+            if not self._cm_toggle.isChecked():
+                self._cm_toggle.setChecked(True)
+                self._toggle_cm_drawer(True)
         btn = self._buttons.get(page_name)
         if btn and not btn.isChecked():
             btn.setChecked(True)
