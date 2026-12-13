@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 110" width="100%" role="img" aria-label="ANTORDRISHTI Footer">
+  <defs>
+    <linearGradient id="fBg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#17212D"/>
+      <stop offset="50%" stop-color="#1B7E74"/>
+      <stop offset="100%" stop-color="#229D91"/>
+    </linearGradient>
+    <clipPath id="fClip">
+      <rect x="2" y="2" width="1196" height="106" rx="14" ry="14"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#fClip)">
+    <rect x="0" y="0" width="1200" height="110" fill="#0D1520"/>
+    <path fill="url(#fBg)" fill-opacity="0.92" d="M0,42 C240,12 460,72 720,38 C950,10 1080,58 1200,32 L1200,110 L0,110 Z">
+      <animate attributeName="d" dur="8s" repeatCount="indefinite"
+        values="M0,42 C240,12 460,72 720,38 C950,10 1080,58 1200,32 L1200,110 L0,110 Z;
+                M0,32 C260,68 480,14 740,46 C960,74 1090,18 1200,40 L1200,110 L0,110 Z;
+                M0,42 C240,12 460,72 720,38 C950,10 1080,58 1200,32 L1200,110 L0,110 Z"/>
+    </path>
+    <text x="600" y="76" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#FFFFFF" letter-spacing="1.2">
+      ANTORDRISHTI  •  Built for Digital Forensics &amp; Questioned Document Authentication
+    </text>
+  </g>
+  <rect x="2" y="2" width="1196" height="106" rx="14" ry="14" fill="none" stroke="#229D91" stroke-opacity="0.55" stroke-width="1.2"/>
+</svg>

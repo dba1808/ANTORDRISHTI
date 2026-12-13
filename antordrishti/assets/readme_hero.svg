@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="100%" role="img" aria-label="ANTORDRISHTI Digital Document Forensic Workstation">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B131E"/>
+      <stop offset="55%" stop-color="#17212D"/>
+      <stop offset="100%" stop-color="#113836"/>
+    </linearGradient>
+
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#229D91"/>
+      <stop offset="50%" stop-color="#78C8C2"/>
+      <stop offset="100%" stop-color="#D69A42"/>
+      <animate attributeName="x1" values="0%;25%;0%" dur="8s" repeatCount="indefinite"/>
+      <animate attributeName="x2" values="100%;75%;100%" dur="8s" repeatCount="indefinite"/>
+    </linearGradient>
+
+    <linearGradient id="waveGrad1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#229D91" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#78C8C2" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#1B7E74" stop-opacity="0.38"/>
+    </linearGradient>
+
+    <linearGradient id="waveGrad2" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#229D91" stop-opacity="0.24"/>
+      <stop offset="60%" stop-color="#D69A42" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#78C8C2" stop-opacity="0.26"/>
+    </linearGradient>
+
+    <linearGradient id="scanGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#229D91" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#78C8C2" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#229D91" stop-opacity="0"/>
+    </linearGradient>
+
+    <pattern id="gridPattern" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#229D91" stroke-width="0.6" stroke-opacity="0.14"/>
+    </pattern>
+
+    <clipPath id="cardClip">
+      <rect x="2" y="2" width="1196" height="296" rx="16" ry="16"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <rect x="0" y="0" width="1200" height="300" fill="url(#bgGrad)"/>
+    <rect x="0" y="0" width="1200" height="300" fill="url(#gridPattern)"/>
+
+    <!-- Animated Gradient Waves -->
+    <path fill="url(#waveGrad1)" d="M0,235 C220,195 380,275 620,235 C860,195 1020,265 1200,225 L1200,300 L0,300 Z">
+      <animate attributeName="d" dur="9s" repeatCount="indefinite"
+        values="M0,235 C220,195 380,275 620,235 C860,195 1020,265 1200,225 L1200,300 L0,300 Z;
+                M0,225 C240,270 420,190 660,240 C900,280 1040,200 1200,235 L1200,300 L0,300 Z;
+                M0,235 C220,195 380,275 620,235 C860,195 1020,265 1200,225 L1200,300 L0,300 Z"/>
+    </path>
+    <path fill="url(#waveGrad2)" d="M0,255 C260,280 460,215 720,255 C960,290 1090,230 1200,250 L1200,300 L0,300 Z">
+      <animate attributeName="d" dur="7s" repeatCount="indefinite"
+        values="M0,255 C260,280 460,215 720,255 C960,290 1090,230 1200,250 L1200,300 L0,300 Z;
+                M0,248 C250,215 490,285 740,242 C950,210 1080,275 1200,245 L1200,300 L0,300 Z;
+                M0,255 C260,280 460,215 720,255 C960,290 1090,230 1200,250 L1200,300 L0,300 Z"/>
+    </path>
+
+    <!-- Left Animated Forensic Eye / Inspection Emblem -->
+    <g transform="translate(128, 145)">
+      <circle cx="0" cy="0" r="68" fill="none" stroke="#229D91" stroke-width="1.5" stroke-dasharray="10 7" stroke-opacity="0.55">
+        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="18s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="0" cy="0" r="54" fill="#0F1B28" stroke="#78C8C2" stroke-width="1.2" stroke-opacity="0.45"/>
+
+      <circle cx="0" cy="0" r="42" fill="none" stroke="#229D91" stroke-width="1.8">
+        <animate attributeName="r" values="36;66;36" dur="3.6s" repeatCount="indefinite"/>
+        <animate attributeName="stroke-opacity" values="0.75;0;0.75" dur="3.6s" repeatCount="indefinite"/>
+      </circle>
+
+      <path d="M-46,0 C-26,-28 26,-28 46,0 C26,28 -26,28 -46,0 Z" fill="#132635" stroke="#78C8C2" stroke-width="2.2"/>
+      <circle cx="0" cy="0" r="17" fill="#1B7E74" stroke="#78C8C2" stroke-width="1.8"/>
+      <circle cx="0" cy="0" r="7" fill="#0D1520"/>
+      <circle cx="5" cy="-5" r="2.5" fill="#FFFFFF" opacity="0.9"/>
+
+      <line x1="-58" y1="0" x2="-48" y2="0" stroke="#D69A42" stroke-width="2"/>
+      <line x1="48" y1="0" x2="58" y2="0" stroke="#D69A42" stroke-width="2"/>
+      <line x1="0" y1="-58" x2="0" y2="-48" stroke="#D69A42" stroke-width="2"/>
+      <line x1="0" y1="48" x2="0" y2="58" stroke="#D69A42" stroke-width="2"/>
+
+      <rect x="-46" y="-22" width="92" height="3" fill="url(#scanGrad)">
+        <animate attributeName="y" values="-24;22;-24" dur="3.2s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+
+    <!-- Status Pill -->
+    <g transform="translate(235, 48)">
+      <rect x="0" y="0" width="395" height="27" rx="13.5" fill="#10292B" stroke="#229D91" stroke-width="1"/>
+      <circle cx="17" cy="13.5" r="4.5" fill="#34D399">
+        <animate attributeName="opacity" values="1;0.3;1" dur="1.8s" repeatCount="indefinite"/>
+      </circle>
+      <text x="30" y="17.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#A7F3D0" letter-spacing="0.9">
+        OFFLINE FORENSICS  •  SHA-256 IMMUTABLE
+      </text>
+    </g>
+
+    <!-- Main Title & Subtitle -->
+    <text x="235" y="128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="50" font-weight="800" fill="#FFFFFF" letter-spacing="3.2">
+      ANTORDRISHTI
+    </text>
+    <text x="237" y="158" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#94D5CF" letter-spacing="0.4">
+      Digital Document Forensic &amp; Authenticity Analysis Suite
+    </text>
+
+    <!-- Animated Gradient Stripe -->
+    <rect x="237" y="174" width="620" height="4" rx="2" fill="url(#accentGrad)"/>
+
+    <!-- Animated Rotating Capability Ticker (fits cleanly inside x=237..855) -->
+    <g font-family="'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" font-weight="600" fill="#E2E8F0">
+      <text x="237" y="208" opacity="1">
+        ▸ [ACTIVE] SIFT Copy-Move Detection &amp; RANSAC Verification
+        <animate attributeName="opacity" values="1;1;0;0;0;0;0;0;1" keyTimes="0;0.22;0.25;0.47;0.5;0.72;0.75;0.97;1" dur="12s" repeatCount="indefinite"/>
+      </text>
+      <text x="237" y="208" opacity="0">
+        ▸ [ACTIVE] Dual-Track PDF &amp; 300-DPI Exam (7 Analyzers)
+        <animate attributeName="opacity" values="0;0;1;1;0;0;0;0;0" keyTimes="0;0.22;0.25;0.47;0.5;0.72;0.75;0.97;1" dur="12s" repeatCount="indefinite"/>
+      </text>
+      <text x="237" y="208" opacity="0">
+        ▸ [ACTIVE] EXIF, GPS Intelligence &amp; Container Forensics
+        <animate attributeName="opacity" values="0;0;0;0;1;1;0;0;0" keyTimes="0;0.22;0.25;0.47;0.5;0.72;0.75;0.97;1" dur="12s" repeatCount="indefinite"/>
+      </text>
+      <text x="237" y="208" opacity="0">
+        ▸ [ACTIVE] Multilingual IndicOCR + Tesseract 5.x Pipeline
+        <animate attributeName="opacity" values="0;0;0;0;0;0;1;1;0" keyTimes="0;0.22;0.25;0.47;0.5;0.72;0.75;0.97;1" dur="12s" repeatCount="indefinite"/>
+      </text>
+    </g>
+
+    <!-- Right-side Telemetry Card -->
+    <g transform="translate(895, 44)">
+      <rect x="0" y="0" width="272" height="180" rx="10" fill="#0E1722" fill-opacity="0.82" stroke="#229D91" stroke-opacity="0.5" stroke-width="1"/>
+      <text x="16" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#78C8C2" letter-spacing="1.1">
+        WORKSTATION TELEMETRY
+      </text>
+      <line x1="16" y1="36" x2="256" y2="36" stroke="#229D91" stroke-opacity="0.32"/>
+
+      <g font-family="'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5">
+        <text x="16" y="60" fill="#94A3B8">Runtime</text><text x="104" y="60" fill="#F1F5F9">Python 3.12+</text>
+        <text x="16" y="84" fill="#94A3B8">GUI Shell</text><text x="104" y="84" fill="#F1F5F9">PyQt5 5.15+</text>
+        <text x="16" y="108" fill="#94A3B8">Vision</text><text x="104" y="108" fill="#34D399">OpenCV SIFT</text>
+        <text x="16" y="132" fill="#94A3B8">Vault</text><text x="104" y="132" fill="#F1F5F9">SQLite WAL</text>
+        <text x="16" y="156" fill="#94A3B8">Next</text><text x="104" y="156" fill="#FCD34D">DCT / PCA / CNN</text>
+      </g>
+    </g>
+  </g>
+
+  <rect x="2" y="2" width="1196" height="296" rx="16" ry="16" fill="none" stroke="#229D91" stroke-opacity="0.6" stroke-width="1.5"/>
+</svg>
